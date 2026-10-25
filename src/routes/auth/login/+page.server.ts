@@ -66,18 +66,20 @@ export const actions: Actions = {
 		// Begin the flow through the boundary. For a future redirect-based provider
 		// this returns an authorize URL; we would redirect there and let
 		// /auth/callback finish. LocalAuthProvider returns no redirect (Req 11.2).
-		const start = await provider.begin({ returnTo });
+		const start = await provider.begin({ returnTo, cookies });
 		if (start.redirectUrl) {
-			// Forward-looking: Entra drives the browser to the IdP from here.
+			// Redirect-based provider (Entra): drive the browser to the IdP from
+			// here; the PKCE state is already persisted in `cookies` by begin().
 			throw redirect(303, start.redirectUrl);
 		}
 
 		// Local path: no external IdP, so authenticate inline. LocalAuthProvider
 		// requires a sessionToken in addition to the email; mint one locally as the
-		// stand-in credential until EntraAuthProvider is wired in.
+		// stand-in credential.
 		const sessionToken = randomUUID();
 		const result = await provider.complete({
-			callbackParams: { email, sessionToken }
+			callbackParams: { email, sessionToken },
+			cookies
 		});
 
 		const outcome = await completeLogin(result, cookies, { returnTo });

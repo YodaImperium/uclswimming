@@ -37,10 +37,18 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 	// the member lands back on their claim page. Everything else (code, etc.) is
 	// forwarded verbatim to the provider's complete().
 	const callbackParams = Object.fromEntries(url.searchParams);
-	const state = url.searchParams.get('state') ?? undefined;
-	const returnTo = safeReturnTo(url.searchParams.get('returnTo'));
+	const queryReturnTo = safeReturnTo(url.searchParams.get('returnTo'));
 
-	const result = await getAuthProvider().complete({ callbackParams, state });
+	const result = await getAuthProvider().complete({ callbackParams, cookies });
+
+	// For Entra the authoritative returnTo is carried in the signed PKCE cookie
+	// and surfaced on the success result; prefer it over the query param (which
+	// Entra does not round-trip). Local leaves it undefined, so we fall back to
+	// the query value as before.
+	const returnTo =
+		result.kind === 'success' && result.returnTo
+			? safeReturnTo(result.returnTo)
+			: queryReturnTo;
 
 	const outcome = await completeLogin(result, cookies, { returnTo });
 
