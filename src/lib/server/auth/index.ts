@@ -15,7 +15,8 @@ import {
 	ENTRA_TENANT_ID,
 	ENTRA_CLIENT_ID,
 	ENTRA_CLIENT_SECRET,
-	ENTRA_REDIRECT_URI
+	ENTRA_REDIRECT_URI,
+	ADMIN_EMAILS
 } from '$app/env/private';
 import type { AuthProvider } from './provider';
 import { LocalAuthProvider } from './local-provider';
@@ -65,6 +66,14 @@ export interface AuthProviderEnv {
 	ENTRA_CLIENT_ID?: string;
 	ENTRA_CLIENT_SECRET?: string;
 	ENTRA_REDIRECT_URI?: string;
+	/**
+	 * Admin-email allowlist, read via $app/env/private and passed explicitly into
+	 * EntraConfig. The provider must NOT rely on process.env.ADMIN_EMAILS: this
+	 * SvelteKit app loads .env through the Vite/$env system, which does not
+	 * populate Node's process.env in the dev server, so a process.env read yields
+	 * an empty allowlist.
+	 */
+	ADMIN_EMAILS?: string;
 }
 
 /** True when all four Entra vars are present and non-empty. */
@@ -100,7 +109,10 @@ export function chooseAuthProvider(env: AuthProviderEnv): AuthProvider {
 			tenantId: env.ENTRA_TENANT_ID ?? '',
 			clientId: env.ENTRA_CLIENT_ID ?? '',
 			clientSecret: env.ENTRA_CLIENT_SECRET ?? '',
-			redirectUri: env.ENTRA_REDIRECT_URI ?? ''
+			redirectUri: env.ENTRA_REDIRECT_URI ?? '',
+			// Pass the allowlist explicitly from $app/env/private so the provider
+			// never depends on process.env (which is empty in the dev server).
+			...(env.ADMIN_EMAILS !== undefined ? { adminEmails: env.ADMIN_EMAILS } : {})
 		};
 		return new EntraAuthProvider(config);
 	}
@@ -120,6 +132,7 @@ export function getAuthProvider(): AuthProvider {
 		ENTRA_TENANT_ID,
 		ENTRA_CLIENT_ID,
 		ENTRA_CLIENT_SECRET,
-		ENTRA_REDIRECT_URI
+		ENTRA_REDIRECT_URI,
+		ADMIN_EMAILS
 	});
 }

@@ -32,6 +32,11 @@
 		{#if data.session}
 			<div class="app-session">
 				<span class="app-session-name">Signed in as {data.session.displayName}</span>
+				{#if data.session.role === 'administrator'}
+					<!-- Convenience link for admins; the /admin routes are server-gated
+					     (hooks.server.ts + requireAdmin), so this is UX, not the boundary. -->
+					<a class="app-admin-link" href="/admin">Admin</a>
+				{/if}
 				<form method="POST" action="/auth/logout" use:enhance>
 					<button class="control app-signout" type="submit">Sign out</button>
 				</form>
@@ -102,5 +107,19 @@
 		min-height: 44px;
 		display: inline-flex;
 		align-items: center;
+	}
+
+	.app-admin-link {
+		color: var(--color-accent);
+		font-weight: 600;
+		text-decoration: none;
+		min-height: 44px;
+		display: inline-flex;
+		align-items: center;
+	}
+
+	.app-admin-link:focus-visible {
+		outline: 2px solid var(--color-accent-alt);
+		outline-offset: 2px;
 	}
 </style>

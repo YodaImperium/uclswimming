@@ -50,6 +50,10 @@ interface EntraIdTokenClaims extends JWTPayload {
 	name?: string;
 	email?: string;
 	preferred_username?: string;
+	/** The user principal name (often the sign-in UPN). Entra tenants vary. */
+	upn?: string;
+	/** Some tenants emit the address set as an `emails` array rather than `email`. */
+	emails?: string[];
 	roles?: string[];
 }
 
@@ -391,7 +395,7 @@ export class EntraAuthProvider implements AuthProvider {
 			email ||
 			sub;
 
-		const role: Role = this.resolveRole(claims.roles, email) ? 'administrator' : 'member';
+		const role: Role = this.resolveRole(claims) ? 'administrator' : 'member';
 
 		return {
 			id: sub,
@@ -401,15 +405,32 @@ export class EntraAuthProvider implements AuthProvider {
 		};
 	}
 
-	/** Administrator when a roles claim matches, or the email is allowlisted. */
-	private resolveRole(roles: string[] | undefined, email: string | undefined): boolean {
-		if (Array.isArray(roles) && roles.some((r) => this.adminRoles.has(r))) {
+	/**
+	 * Administrator when the `roles` App Role claim matches, OR when ANY identity
+	 * address on the verified ID token is in the admin-email allowlist.
+	 *
+	 * Entra tokens vary in which claim carries the user's address: `preferred_username`
+	 * is frequently the UPN, the `email` claim is often absent unless configured as
+	 * an optional claim, and some tenants emit an `emails` array. Matching the
+	 * allowlist against only one derived value misses when the admin listed a
+	 * different-but-valid form of their address. So we test the allowlist against
+	 * every present candidate (preferred_username, email, upn, emails[]). All
+	 * candidates come from the already signature-verified ID token.
+	 */
+	private resolveRole(claims: EntraIdTokenClaims): boolean {
+		if (Array.isArray(claims.roles) && claims.roles.some((r) => this.adminRoles.has(r))) {
 			return true;
 		}
-		if (email && this.adminAllowlist.has(email.toLowerCase())) {
-			return true;
+
+		const candidates: string[] = [];
+		if (typeof claims.preferred_username === 'string') candidates.push(claims.preferred_username);
+		if (typeof claims.email === 'string') candidates.push(claims.email);
+		if (typeof claims.upn === 'string') candidates.push(claims.upn);
+		if (Array.isArray(claims.emails)) {
+			for (const e of claims.emails) if (typeof e === 'string') candidates.push(e);
 		}
-		return false;
+
+		return candidates.some((c) => this.adminAllowlist.has(c.trim().toLowerCase()));
 	}
 }
 

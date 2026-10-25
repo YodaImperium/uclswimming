@@ -41,5 +41,10 @@ export const variables = defineEnvVars({
 		description:
 			'Absolute redirect URI registered in Entra, e.g. https://example.com/auth/callback. Entra returns the authorization code here (Req 11.2). Optional passthrough.',
 		schema: (value) => value
+	},
+	ADMIN_EMAILS: {
+		description:
+			'Comma-separated allowlist of email addresses granted the Administrator role (matched against the verified ID token identity claims). Read via $app/env/private — the app does NOT rely on process.env. Optional passthrough.',
+		schema: (value) => value
 	}
 });
