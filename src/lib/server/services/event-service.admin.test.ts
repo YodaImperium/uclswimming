@@ -97,6 +97,7 @@ describe.skipIf(!hasRealDb)('EventService.getEventForAdmin (real PostgreSQL)', (
 							if (plan === 'confirmed') {
 								await db.insert(claim).values({
 									spotId,
+									signupEventId: eventId,
 									status: 'confirmed',
 									memberId: `m-${randomUUID()}`,
 									memberDisplay: display,
@@ -106,6 +107,7 @@ describe.skipIf(!hasRealDb)('EventService.getEventForAdmin (real PostgreSQL)', (
 							} else if (plan === 'reserved') {
 								await db.insert(claim).values({
 									spotId,
+									signupEventId: eventId,
 									status: 'reserved',
 									memberId: `m-${randomUUID()}`,
 									memberDisplay: display,
@@ -117,6 +119,7 @@ describe.skipIf(!hasRealDb)('EventService.getEventForAdmin (real PostgreSQL)', (
 								// expired reserved — NOT active, spot shows available.
 								await db.insert(claim).values({
 									spotId,
+									signupEventId: eventId,
 									status: 'reserved',
 									memberId: `m-${randomUUID()}`,
 									memberDisplay: display,

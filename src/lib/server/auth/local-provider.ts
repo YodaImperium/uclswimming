@@ -21,7 +21,7 @@
 // single change in `getAuthProvider()` (see ./index.ts) and touches no
 // claim/event/home-page logic (Req 11.3).
 
-import type { AuthProvider, AuthResult, AuthStartResult, Role } from './provider';
+import type { AuthCookies, AuthProvider, AuthResult, AuthStartResult, Role } from './provider';
 
 /**
  * Parse an admin-email allowlist from a comma-separated env var. Read
@@ -54,7 +54,7 @@ export class LocalAuthProvider implements AuthProvider {
 	 * Local authentication needs no external IdP round-trip, so there is no
 	 * redirect to perform. Returns an empty start result.
 	 */
-	async begin(_input: { returnTo: string }): Promise<AuthStartResult> {
+	async begin(_input: { returnTo: string; cookies: AuthCookies }): Promise<AuthStartResult> {
 		return {};
 	}
 
@@ -65,7 +65,7 @@ export class LocalAuthProvider implements AuthProvider {
 	 */
 	async complete(input: {
 		callbackParams: Record<string, string>;
-		state?: string;
+		cookies?: AuthCookies;
 	}): Promise<AuthResult> {
 		const params = input.callbackParams ?? {};
 		const email = params.email?.trim();

@@ -10,23 +10,107 @@
 // interface, that swap is a single-line change here and requires no changes to
 // claim, event, or home-page logic (Req 11.3).
 
+import {
+	AUTH_PROVIDER,
+	ENTRA_TENANT_ID,
+	ENTRA_CLIENT_ID,
+	ENTRA_CLIENT_SECRET,
+	ENTRA_REDIRECT_URI
+} from '$app/env/private';
 import type { AuthProvider } from './provider';
 import { LocalAuthProvider } from './local-provider';
+import { EntraAuthProvider, type EntraConfig } from './entra-provider';
 
 export type {
 	AuthProvider,
 	AuthResult,
 	AuthStartResult,
+	AuthCookies,
 	AuthenticatedPrincipal,
 	Role
 } from './provider';
 export { LocalAuthProvider } from './local-provider';
+export { EntraAuthProvider } from './entra-provider';
+export {
+	setSession,
+	getSession,
+	clearSession,
+	SESSION_COOKIE,
+	SESSION_MAX_AGE_SECONDS
+} from './session';
+export type {
+	Session,
+	SessionCookies,
+	SetSessionOptions,
+	GetSessionOptions
+} from './session';
 
 /**
- * Return the configured authentication provider. Currently always a
- * `LocalAuthProvider`; change this single factory to drop in `EntraAuthProvider`
- * later (Req 11.3).
+ * The subset of environment values provider selection depends on. Kept as an
+ * explicit, injectable shape so `chooseAuthProvider` is a pure function testable
+ * without `$app/env/private` or `process.env` mutation (Req 11.1, 11.3).
+ */
+export interface AuthProviderEnv {
+	AUTH_PROVIDER?: string;
+	ENTRA_TENANT_ID?: string;
+	ENTRA_CLIENT_ID?: string;
+	ENTRA_CLIENT_SECRET?: string;
+	ENTRA_REDIRECT_URI?: string;
+}
+
+/** True when all four Entra vars are present and non-empty. */
+function entraConfigured(env: AuthProviderEnv): boolean {
+	return (
+		!!env.ENTRA_TENANT_ID?.trim() &&
+		!!env.ENTRA_CLIENT_ID?.trim() &&
+		!!env.ENTRA_CLIENT_SECRET?.trim() &&
+		!!env.ENTRA_REDIRECT_URI?.trim()
+	);
+}
+
+/**
+ * Pure provider-selection policy (Req 11.1, 11.3), separated from env wiring so
+ * it can be unit-tested with injected env:
+ *   - `AUTH_PROVIDER === 'entra'`           -> EntraAuthProvider
+ *   - `AUTH_PROVIDER === 'local'`           -> LocalAuthProvider (explicit opt-out)
+ *   - otherwise, all ENTRA_* vars present   -> EntraAuthProvider
+ *   - otherwise                             -> LocalAuthProvider (dev/test default)
+ *
+ * Local remains the default for dev/test when Entra is not configured, so the
+ * app runs with no Entra setup.
+ */
+export function chooseAuthProvider(env: AuthProviderEnv): AuthProvider {
+	const selection = env.AUTH_PROVIDER?.trim().toLowerCase();
+
+	if (selection === 'local') {
+		return new LocalAuthProvider();
+	}
+
+	if (selection === 'entra' || entraConfigured(env)) {
+		const config: EntraConfig = {
+			tenantId: env.ENTRA_TENANT_ID ?? '',
+			clientId: env.ENTRA_CLIENT_ID ?? '',
+			clientSecret: env.ENTRA_CLIENT_SECRET ?? '',
+			redirectUri: env.ENTRA_REDIRECT_URI ?? ''
+		};
+		return new EntraAuthProvider(config);
+	}
+
+	return new LocalAuthProvider();
+}
+
+/**
+ * Return the configured authentication provider. This is the ONE place the
+ * provider is chosen (Req 11.3); it reads the environment and delegates to the
+ * pure `chooseAuthProvider` policy. Callers depend only on the `AuthProvider`
+ * interface returned here.
  */
 export function getAuthProvider(): AuthProvider {
-	return new LocalAuthProvider();
+	return chooseAuthProvider({
+		AUTH_PROVIDER,
+		ENTRA_TENANT_ID,
+		ENTRA_CLIENT_ID,
+		ENTRA_CLIENT_SECRET,
+		ENTRA_REDIRECT_URI
+	});
 }

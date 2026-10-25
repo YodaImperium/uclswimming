@@ -84,6 +84,13 @@ export const claim = pgTable(
 		spotId: uuid('spot_id')
 			.notNull()
 			.references(() => spot.id, { onDelete: 'cascade' }),
+		// Req 13: the event that scopes the per-member rule. Denormalized from the
+		// chosen spot's lane/event and set at INSERT time. The per-member partial
+		// unique index needs (event, member) on the claim row, and carrying the
+		// event id directly avoids a spot->lane->event join on the hot claim path.
+		signupEventId: uuid('signup_event_id')
+			.notNull()
+			.references(() => signupEvent.id, { onDelete: 'cascade' }),
 		status: text('status').notNull(), // 'reserved' | 'confirmed' | 'released'
 		memberId: text('member_id').notNull(), // identity captured at claim time (Req 6.1)
 		memberDisplay: text('member_display').notNull(), // shown to admin per occupied spot (Req 6.5)
@@ -95,6 +102,16 @@ export const claim = pgTable(
 		uniqueIndex('one_active_claim_per_spot')
 			.on(t.spotId)
 			.where(sql`${t.status} in ('reserved','confirmed')`),
+		// Req 13.1 / 13.3: THE per-member invariant — at most one ACTIVE claim per
+		// member per event. Partial on the same active-status predicate as the
+		// capacity index, so a 'released'/expired-then-swept claim frees the member
+		// to claim again (Req 13.5). A provisional fast-claim carries a random
+		// member_id, so this index does not catch a duplicate until confirmClaim
+		// binds the real identity.
+		uniqueIndex('one_active_claim_per_member_per_event')
+			.on(t.signupEventId, t.memberId)
+			.where(sql`${t.status} in ('reserved','confirmed')`),
+		index('claim_by_event').on(t.signupEventId),
 		check('status_valid', sql`${t.status} in ('reserved','confirmed','released')`)
 	]
 );
