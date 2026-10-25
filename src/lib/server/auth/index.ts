@@ -44,6 +44,15 @@ export type {
 	SetSessionOptions,
 	GetSessionOptions
 } from './session';
+export {
+	requireAdmin,
+	adminGateDecision,
+	isAdminPath,
+	loginRedirectLocation,
+	ADMIN_FORBIDDEN_MESSAGE,
+	LOGIN_PATH
+} from './require-admin';
+export type { AdminGateDecision } from './require-admin';
 
 /**
  * The subset of environment values provider selection depends on. Kept as an
