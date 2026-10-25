@@ -10,9 +10,9 @@
 // (`${swimDate}T${swimTime}Z`, via `combinedSwimDatetime`), so "later than now"
 // and the open / not-yet-open labelling agree with the rest of the system.
 
-import { asc } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { db as defaultDb } from '../db';
-import { signupEvent } from '../db/schema';
+import { shareLink, signupEvent } from '../db/schema';
 import { combinedSwimDatetime, type Database } from './event-service';
 import { SocialEventService, type UpcomingSocialEvent } from './social-event-service';
 
@@ -39,6 +39,13 @@ export interface UpcomingSwim {
 	releaseTime: Date;
 	/** Req 7.3 / 7.4: 'not_yet_open' while now < releaseTime, else 'open'. */
 	signupStatus: SignupStatus;
+	/**
+	 * Req 3.x: the existing share-link token for this swim's event, or null when
+	 * no share link has been created yet. Read-only — the public home-page load
+	 * never creates a link. The home page links an open swim to its claim page
+	 * (/e/{shareToken}) only when this is non-null.
+	 */
+	shareToken: string | null;
 }
 
 export interface HomePageView {
@@ -84,14 +91,19 @@ export class HomePageService {
 	async getHomePage(now: Date = new Date()): Promise<HomePageView> {
 		const nowMs = now.getTime();
 
+		// Left-join share_link (unique per event) so events without a link get a
+		// null token and events with one carry it — in a single read, no N+1, and
+		// WITHOUT creating any link (a public home-page load must be read-only).
 		const rows = await this.db
 			.select({
 				id: signupEvent.id,
 				swimDate: signupEvent.swimDate,
 				swimTime: signupEvent.swimTime,
-				releaseTime: signupEvent.releaseTime
+				releaseTime: signupEvent.releaseTime,
+				shareToken: shareLink.token
 			})
 			.from(signupEvent)
+			.leftJoin(shareLink, eq(shareLink.eventId, signupEvent.id))
 			.orderBy(asc(signupEvent.swimDate), asc(signupEvent.swimTime));
 
 		const upcomingSwims: UpcomingSwim[] = [];
@@ -109,7 +121,8 @@ export class HomePageService {
 				swimDate: row.swimDate,
 				swimTime: row.swimTime,
 				releaseTime,
-				signupStatus
+				signupStatus,
+				shareToken: row.shareToken ?? null
 			});
 
 			// Req 7.1: cap at the next 20.
