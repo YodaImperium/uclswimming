@@ -1,0 +1,126 @@
+@import 'tailwindcss';
+@plugin '@tailwindcss/forms';
+@plugin '@tailwindcss/typography';
+
+/*
+ * Centralized theme tokens + mobile-first base styles (Requirements 9 & 10).
+ *
+ * This file is the single CSS source of truth for theme values (Req 10.2),
+ * imported once via the root layout (`+layout.svelte`) so every surface
+ * (Home_Page, claim interface) renders from identical token values (Req 10.1).
+ *
+ * The `@theme` block below declares the aquatic palette and typography as
+ * Tailwind v4 theme variables. Tailwind both (a) emits them as CSS custom
+ * properties on :root so any component can reference var(--color-*) directly,
+ * and (b) maps them to utility classes (bg-background, text-text, bg-accent,
+ * font-base, …). A new design spec is applied by editing values here (and the
+ * TS mirror in `src/lib/theme/tokens.ts`) only — no component markup changes
+ * (Req 10.4). Components must never hardcode colors or font families (Req 10.3).
+ */
+
+@theme {
+	--color-background: #eaf6fb; /* pale aqua */
+	--color-surface: #ffffff; /* primary surface */
+	--color-accent: #0097b2; /* teal / cyan accent */
+	--color-text: #06323d; /* deep water text */
+	--color-accent-alt: #2a6f97; /* secondary blue */
+	--color-danger: #c1452b; /* coral / danger */
+
+	--font-base: 'Inter', system-ui, sans-serif;
+}
+
+/*
+ * Mobile-first base styles (Requirement 9).
+ *
+ * The app is single-column by default (phones first). Both surfaces source the
+ * background, text color, and font family from the theme tokens (Req 10.1).
+ */
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	/* No horizontal overflow on narrow viewports (Req 9.3 / 9.4). */
+	max-width: 100%;
+	overflow-x: hidden;
+}
+
+body {
+	margin: 0;
+	min-height: 100vh;
+	/* Theme-sourced base presentation (Req 10.1). */
+	background-color: var(--color-background);
+	color: var(--color-text);
+	font-family: var(--font-base);
+	line-height: 1.5;
+	-webkit-text-size-adjust: 100%;
+}
+
+/*
+ * Single-column page container: full-width on mobile, capped on larger
+ * viewports (Req 9.1). Mobile-first — the cap is a max-width, not a fixed one,
+ * so it never forces horizontal scrolling on small screens.
+ */
+.app-container {
+	width: 100%;
+	max-width: 48rem; /* ~768px */
+	margin-inline: auto;
+	padding-inline: 1rem;
+	display: flex;
+	flex-direction: column;
+	gap: 1rem;
+}
+
+/*
+ * Reusable interactive control base: every claim control meets the 44×44px
+ * minimum touch target (Req 9.2). Applied to buttons and anchor controls.
+ */
+.control,
+button.control,
+a.control {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 44px;
+	min-width: 44px;
+	padding-inline: 1rem;
+	border: none;
+	border-radius: 0.5rem;
+	background-color: var(--color-accent);
+	color: var(--color-surface);
+	font-family: inherit;
+	font-size: 1rem;
+	line-height: 1;
+	cursor: pointer;
+	text-decoration: none;
+}
+
+.control:disabled {
+	opacity: 0.6;
+	cursor: not-allowed;
+}
+
+/*
+ * Native form controls should also clear the 44px touch target by default
+ * (Req 9.2), without forcing authors to add a class to every input.
+ */
+input,
+select,
+textarea {
+	min-height: 44px;
+	font-family: inherit;
+	font-size: 1rem;
+	max-width: 100%;
+}
+
+/* Media never forces horizontal overflow on mobile (Req 9.3). */
+img,
+svg,
+video {
+	max-width: 100%;
+	height: auto;
+}

@@ -1,34 +1,29 @@
-# Build output
-/build
+node_modules
+
+# Output
+.output
+.vercel
+.netlify
+.wrangler
 /.svelte-kit
-/dist
+/build
 
-# Dependencies
-/node_modules
-/packages/*/node_modules
-
-# Env files & secrets
-.env
-.env.*
-!.env.example
-
-# Vite/SvelteKit cache
-/vite.config.ts.timestamp-*
-
-# Logs
-*.log
-npm-debug.log*
-
-# OS files
+# OS
 .DS_Store
 Thumbs.db
 
-# Editor/IDE
-.vscode/*
-!.vscode/extensions.json
-.idea
-*.swo
-*.swp
+# Env
+.env
+.env.*
+!.env.example
+!.env.test
 
-# Kiro (AWS's AI IDE)
+# Vite
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+# Playwright
+test-results
+
 .kiro/
+.vscode/
+package-lock.json
