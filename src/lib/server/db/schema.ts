@@ -3,6 +3,7 @@ import {
 	uuid,
 	text,
 	integer,
+	boolean,
 	date,
 	time,
 	timestamp,
@@ -96,7 +97,10 @@ export const claim = pgTable(
 		memberDisplay: text('member_display').notNull(), // shown to admin per occupied spot (Req 6.5)
 		reservedAt: timestamp('reserved_at', { withTimezone: true }).defaultNow().notNull(),
 		expiresAt: timestamp('expires_at', { withTimezone: true }), // set for reserved fast-claims (Req 4.3)
-		confirmedAt: timestamp('confirmed_at', { withTimezone: true })
+		confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+		// Admin Req 3.1: marker that this claim was created by an administrator through
+		// the manual-add capability. Default false; true only for admin-added claims.
+		adminAdded: boolean('admin_added').notNull().default(false)
 	},
 	(t) => [
 		uniqueIndex('one_active_claim_per_spot')

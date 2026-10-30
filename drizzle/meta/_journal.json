@@ -15,6 +15,13 @@
       "when": 1792948395787,
       "tag": "0001_silent_lilandra",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1793381596531,
+      "tag": "0002_friendly_talos",
+      "breakpoints": true
     }
   ]
 }
