@@ -15,6 +15,16 @@
 </svelte:head>
 
 <!--
+	Decorative water shimmer layer (styled globally in layout.css). It is a
+	fixed, non-interactive overlay (pointer-events: none) that sits above the
+	background grid but below all content, so it never blocks clicks or focus.
+	aria-hidden + role="presentation" keep it out of the accessibility tree, and
+	its animation is disabled under prefers-reduced-motion. Colours come from the
+	theme tokens only (Req 10.3).
+-->
+<div class="water-overlay" aria-hidden="true" role="presentation"></div>
+
+<!--
 	App-wide header (Req 12.5). When signed in, it surfaces the member identity
 	and a sign-out control; when signed out it offers a subtle sign-in link. The
 	page content still renders below via {@render children()} so adding the nav
