@@ -25,7 +25,12 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db as defaultDb } from '../db';
 import { claim, lane, signupEvent, spot } from '../db/schema';
 import type { AuthenticatedPrincipal } from '../auth/provider';
-import { activeClaimCondition, type Database, type LaneAvailability } from './event-service';
+import {
+	activeClaimCondition,
+	type Database,
+	type FieldError,
+	type LaneAvailability
+} from './event-service';
 
 // --- Constants --------------------------------------------------------------
 
@@ -65,6 +70,76 @@ export type ConfirmClaimResult =
 	| { ok: false; error: 'expired'; message: string } // Req 4.6 (at/after expiry)
 	| { ok: false; error: 'already_claimed'; message: string } // Req 13.4
 	| { ok: false; error: 'not_found'; message: string };
+
+/**
+ * Admin Req 2 — the result of releasing an active claim.
+ *
+ * Mirrors the FastClaimResult/ConfirmClaimResult discriminated shape: a success
+ * carries the released claim's id and the spot it freed; expected failures are
+ * returned, never thrown.
+ */
+export type RemoveClaimResult =
+	| { ok: true; claimId: string; spotId: string }
+	| { ok: false; error: 'not_found'; message: string } // Admin Req 2.4
+	| { ok: false; error: 'not_active'; message: string }; // Admin Req 2.5
+
+/**
+ * Admin Req 3 — the result of a manual add (admin-added confirmed claim).
+ *
+ * Mirrors the FastClaimResult discriminated shape: a success carries the new
+ * claim's id, the spot it occupies, and the synthetic member id minted for it;
+ * every expected failure is returned, never thrown. The `spot_taken` variant is
+ * the concurrency backstop (23505 on `one_active_claim_per_spot`) and
+ * `already_claimed` the per-member backstop (23505 on
+ * `one_active_claim_per_member_per_event`); both reuse the member-path mapping.
+ */
+export type AddManualClaimResult =
+	| { ok: true; claimId: string; spotId: string; memberId: string }
+	| { ok: false; error: 'validation'; fieldErrors: FieldError[] } // Admin Req 3.3, 3.4
+	| { ok: false; error: 'lane_full'; message: string } // Admin Req 3.6
+	| { ok: false; error: 'already_claimed'; message: string } // Admin Req 3.7
+	| { ok: false; error: 'spot_taken'; message: string } // Admin Req 5.1 — concurrency backstop
+	| { ok: false; error: 'not_found'; message: string }; // Admin Req 3.8
+
+/**
+ * Admin Req 4 — the result of moving an active claim to a free spot in a target
+ * lane (a re-point, never a swap).
+ *
+ * Mirrors the FastClaimResult/AddManualClaimResult discriminated shape: a success
+ * carries the moved claim's id plus the spot it left (`fromSpotId`) and the spot
+ * it now occupies (`toSpotId`); every expected failure is returned, never thrown.
+ * The `spot_taken` variant is the concurrency backstop (23505 on
+ * `one_active_claim_per_spot`) on the last free target spot and reuses the same
+ * member-path mapping as the other methods.
+ */
+export type MoveClaimResult =
+	| { ok: true; claimId: string; fromSpotId: string; toSpotId: string }
+	| { ok: false; error: 'lane_full'; message: string } // Admin Req 4.3
+	| { ok: false; error: 'not_active'; message: string } // Admin Req 4.5
+	| { ok: false; error: 'spot_taken'; message: string } // Admin Req 4.7 — concurrency backstop
+	| { ok: false; error: 'not_found'; message: string }; // Admin Req 4.6
+
+/**
+ * Admin Req 3.2 — the namespace prefix guaranteeing a synthetic member id can
+ * never equal an Entra `sub` (which is an opaque Entra-issued string, never
+ * prefixed with `admin:`). It also disjoint-partitions synthetic ids from real
+ * ones for the `one_active_claim_per_member_per_event` index.
+ */
+export const SYNTHETIC_MEMBER_PREFIX = 'admin:';
+
+/**
+ * Admin Req 3.2 — mint a fresh synthetic member id, e.g. `admin:3f1c…`. The
+ * UUIDv4 body (~122 bits of randomness) makes synthetic–synthetic collisions
+ * astronomically unlikely, and the `admin:` prefix keeps it disjoint from any
+ * Entra-derived id.
+ */
+export function generateSyntheticMemberId(): string {
+	return `${SYNTHETIC_MEMBER_PREFIX}${crypto.randomUUID()}`;
+}
+
+/** Admin Req 3.3 / 3.4: inclusive display-name length bounds for a manual add. */
+export const DISPLAY_NAME_MIN = 1;
+export const DISPLAY_NAME_MAX = 80;
 
 /** Req 13.2: user-facing message when a member already holds an active claim. */
 export const ALREADY_CLAIMED_MESSAGE = 'You already hold a spot in this swim.';
@@ -337,6 +412,378 @@ export class ClaimService {
 	}
 
 	/**
+	 * Admin Req 3.1, 3.5, 3.6, 3.7, 3.8, 5.1, 5.2 — manually add an admin-added
+	 * confirmed claim to a free spot of a lane.
+	 *
+	 * Validate the display name first (pure, no DB): a rejected name creates
+	 * nothing and returns `validation` (Admin Req 3.3, 3.4). Then, in ONE
+	 * transaction, run the SAME free-spot selection `fastClaim` uses — but with NO
+	 * release-time gate (the single behavioral difference from the member path,
+	 * Admin Req 3.5):
+	 *   (a) Verify the lane exists under this event, else `not_found` reserving
+	 *       nothing (Admin Req 3.8).
+	 *   (b) Pick ONE free spot in the lane via the lazy-expiry "free" predicate +
+	 *       FOR UPDATE SKIP LOCKED LIMIT 1, ordered by position — identical to
+	 *       fastClaim so concurrent adds never pick the same row.
+	 *   (c) Release any EXPIRED reservation still sitting on the chosen spot (same
+	 *       reason as fastClaim: the per-spot partial index covers every
+	 *       reserved/confirmed row regardless of expiry, so an expired reserved row
+	 *       left in place would collide with the insert).
+	 *   (d) INSERT a `confirmed`, `admin_added` claim with the trimmed display name,
+	 *       a freshly minted synthetic member id, and confirmed_at = now.
+	 *   (e) 0 rows from the insert (no free spot) -> `lane_full` (Admin Req 3.6).
+	 *
+	 * A 23505 unique-violation is mapped exactly as fastClaim does via the shared
+	 * isUniqueViolation/constraintName helpers:
+	 *   - one_active_claim_per_member_per_event -> already_claimed (Admin Req 3.7):
+	 *     the member id already holds an active claim in this event. (A fresh
+	 *     synthetic id never triggers this naturally; it is the invariant backstop.)
+	 *   - one_active_claim_per_spot (or unknown)  -> spot_taken (Admin Req 5.1):
+	 *     a concurrent writer took the last free spot; the per-spot backstop keeps
+	 *     capacity intact.
+	 */
+	async addManualClaim(
+		eventId: string,
+		laneId: string,
+		displayName: string,
+		now: Date = new Date()
+	): Promise<AddManualClaimResult> {
+		// (0) Validate the display name first (pure, no DB). A rejected name creates
+		// nothing (Admin Req 3.3, 3.4).
+		const validated = validateDisplayName(displayName);
+		if (!validated.ok) {
+			return { ok: false, error: 'validation', fieldErrors: validated.fieldErrors };
+		}
+		const trimmedDisplay = validated.displayName;
+		const nowIso = now.toISOString();
+		const memberId = generateSyntheticMemberId();
+
+		try {
+			return await this.db.transaction(async (tx): Promise<AddManualClaimResult> => {
+				// (a) Verify the lane exists under this event. NO release-time gate is
+				// checked here (override, Admin Req 3.5). Not found -> reserve nothing.
+				const laneExists = await tx
+					.select({ id: lane.id })
+					.from(lane)
+					.where(and(eq(lane.id, laneId), eq(lane.eventId, eventId)))
+					.limit(1);
+				if (laneExists.length === 0) {
+					return { ok: false, error: 'not_found', message: 'Lane not found in this event' };
+				}
+
+				// (b) Pick one free spot and LOCK it — identical selection to fastClaim:
+				// the lazy-expiry "free" predicate + FOR UPDATE SKIP LOCKED so concurrent
+				// adds take distinct rows and never collide on the same spot.
+				const picked = await tx.execute<{ id: string }>(sql`
+					select ${spot.id} as id
+					from ${spot}
+					where ${spot.laneId} = ${laneId}::uuid
+					  and not exists (
+						select 1 from ${claim} c
+						where c.spot_id = ${spot.id}
+						  and c.status in ('reserved','confirmed')
+						  and not (c.status = 'reserved' and c.expires_at <= ${nowIso}::timestamptz)
+					  )
+					order by ${spot.position}
+					for update skip locked
+					limit 1
+				`);
+
+				// (c') No free spot after SKIP LOCKED -> lane is full (Admin Req 3.6).
+				if (picked.length === 0) {
+					return { ok: false, error: 'lane_full', message: 'This lane is full.' };
+				}
+				const spotId = picked[0].id;
+
+				// (c) Release any EXPIRED reservation still sitting on the chosen spot,
+				// in a separate statement so its index change lands before the insert —
+				// the same approach fastClaim uses (an expired reserved row still sits in
+				// the one_active_claim_per_spot predicate and would otherwise collide).
+				await tx
+					.update(claim)
+					.set({ status: 'released' })
+					.where(
+						and(
+							eq(claim.spotId, spotId),
+							eq(claim.status, 'reserved'),
+							sql`${claim.expiresAt} is not null and ${claim.expiresAt} <= ${nowIso}::timestamptz`
+						)
+					);
+
+				// (d) Insert the admin-added confirmed claim with the synthetic id, the
+				// trimmed display name, confirmed_at = now, and admin_added = true
+				// (Admin Req 3.1).
+				const inserted = await tx
+					.insert(claim)
+					.values({
+						spotId,
+						signupEventId: eventId,
+						status: 'confirmed',
+						memberId,
+						memberDisplay: trimmedDisplay,
+						confirmedAt: now,
+						adminAdded: true
+					})
+					.returning({ id: claim.id, spotId: claim.spotId });
+
+				const row = inserted[0];
+				return { ok: true, claimId: row.id, spotId: row.spotId, memberId };
+			});
+		} catch (err) {
+			// 23505 backstop, mapped exactly as fastClaim does (Admin Req 3.7 / 5.1).
+			if (isUniqueViolation(err)) {
+				if (constraintName(err) === PER_MEMBER_INDEX) {
+					return {
+						ok: false,
+						error: 'already_claimed',
+						message: ALREADY_CLAIMED_MESSAGE
+					};
+				}
+				return {
+					ok: false,
+					error: 'spot_taken',
+					message: 'That spot is no longer available.'
+				};
+			}
+			throw err;
+		}
+	}
+
+	/**
+	 * Admin Req 2.1, 2.2, 2.3, 2.4, 2.5 — release an active claim.
+	 *
+	 * A single guarded UPDATE does the work. Guarding on
+	 * `status IN ('reserved','confirmed')` and scoping to the event lets the method
+	 * both perform the release and distinguish its two rejection cases:
+	 *
+	 *   UPDATE claim SET status = 'released'
+	 *    WHERE id = :claimId AND signup_event_id = :eventId
+	 *      AND status IN ('reserved','confirmed')
+	 *   RETURNING id, spot_id;
+	 *
+	 *   - 1 row  -> the claim was active and is now `released`. Its spot leaves the
+	 *     `one_active_claim_per_spot` predicate and is immediately free, raising the
+	 *     lane's availability by one (Admin Req 2.1, 2.2). Because `released` also
+	 *     leaves the `one_active_claim_per_member_per_event` predicate, the member
+	 *     may claim again in the event (Admin Req 2.3).
+	 *   - 0 rows -> disambiguate with a follow-up read scoped to the event:
+	 *       * the claim id does not exist in this event -> `not_found` (Admin Req 2.4);
+	 *       * the claim exists but is already `released`  -> `not_active` (Admin Req 2.5).
+	 *
+	 * No release-time gate is checked (none is relevant to a release), and no
+	 * capacity or per-member concern arises because a release only FREES resources.
+	 */
+	async removeClaim(eventId: string, claimId: string): Promise<RemoveClaimResult> {
+		// Guarded release: flip an active claim to `released`, scoped to the event.
+		const released = await this.db
+			.update(claim)
+			.set({ status: 'released' })
+			.where(
+				and(
+					eq(claim.id, claimId),
+					eq(claim.signupEventId, eventId),
+					inArray(claim.status, ['reserved', 'confirmed'])
+				)
+			)
+			.returning({ id: claim.id, spotId: claim.spotId });
+
+		if (released.length > 0) {
+			const row = released[0];
+			return { ok: true, claimId: row.id, spotId: row.spotId };
+		}
+
+		// 0 rows: either the claim is absent from this event, or it exists but is
+		// not active (already released). An event-scoped read tells the two apart.
+		const existing = await this.db
+			.select({ id: claim.id })
+			.from(claim)
+			.where(and(eq(claim.id, claimId), eq(claim.signupEventId, eventId)))
+			.limit(1);
+
+		if (existing.length === 0) {
+			return { ok: false, error: 'not_found', message: 'Claim not found in this event' };
+		}
+		return { ok: false, error: 'not_active', message: 'This claim is not active.' };
+	}
+
+	/**
+	 * Admin Req 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 4.7, 5.1 — move an active claim to a
+	 * free spot in a target lane. This is a RE-POINT, never a swap: the claim keeps
+	 * its identity (status, member_id, member_display); only its spot_id changes.
+	 *
+	 * In ONE transaction with NO release-time gate (override, Admin Req 4.4):
+	 *   (a) Load the claim scoped to the event FOR UPDATE. No row -> `not_found`
+	 *       (Admin Req 4.6). If its status is not active — released, OR reserved
+	 *       with expires_at <= now under the shared lazy-expiry rule — -> `not_active`
+	 *       (Admin Req 4.5). Capture its current spot_id as `fromSpotId`.
+	 *   (b) Verify the target lane exists under this event. No row -> `not_found`
+	 *       (Admin Req 4.6).
+	 *   (c) Pick ONE free spot in the TARGET lane with the IDENTICAL selection
+	 *       addManualClaim/fastClaim use: the lazy-expiry "free" predicate +
+	 *       FOR UPDATE SKIP LOCKED LIMIT 1 ordered by position, so concurrent moves
+	 *       take distinct rows and never collide on the same spot.
+	 *   (d) Release any EXPIRED reservation still sitting on the chosen target spot,
+	 *       in a separate statement so its index change lands before the re-point —
+	 *       same reason as fastClaim/addManualClaim (the per-spot partial index
+	 *       covers every reserved/confirmed row regardless of expiry, so an expired
+	 *       reserved row left in place would collide with the re-point).
+	 *   (e) Re-point: UPDATE claim SET spot_id = <free target spot>
+	 *       WHERE id = :claimId AND status IN ('reserved','confirmed'), RETURNING
+	 *       id, spot_id. Status/member_id/member_display are untouched. The source
+	 *       spot frees automatically the instant spot_id changes (it leaves the
+	 *       per-spot index predicate), so source availability rises by one and
+	 *       target availability falls by one (Admin Req 4.1, 4.2).
+	 *   (f) No free spot in the target (0 rows picked / update affects 0 rows) ->
+	 *       `lane_full`, the claim stays in its source lane unchanged, and NO claim
+	 *       in the target lane is displaced — a move is never a swap (Admin Req 4.3).
+	 *
+	 * A 23505 on `one_active_claim_per_spot` -> `spot_taken`: the concurrency
+	 * backstop on the last free target spot (Admin Req 4.7), mapped via the same
+	 * isUniqueViolation/constraintName helpers the other methods use. Because the
+	 * spot_id move keeps the SAME row, signup_event_id and member_id are unchanged
+	 * and the `one_active_claim_per_member_per_event` index is unaffected (the
+	 * member already held exactly one active claim and still does).
+	 */
+	async moveClaim(
+		eventId: string,
+		claimId: string,
+		targetLaneId: string,
+		now: Date = new Date()
+	): Promise<MoveClaimResult> {
+		const nowIso = now.toISOString();
+
+		try {
+			return await this.db.transaction(async (tx): Promise<MoveClaimResult> => {
+				// (a) Load the claim scoped to the event and LOCK it. No release-time
+				// gate is checked here (override, Admin Req 4.4).
+				const claimRows = await tx.execute<{
+					id: string;
+					spot_id: string;
+					status: string;
+					expires_at: string | null;
+				}>(sql`
+					select ${claim.id} as id,
+					       ${claim.spotId} as spot_id,
+					       ${claim.status} as status,
+					       ${claim.expiresAt} as expires_at
+					from ${claim}
+					where ${claim.id} = ${claimId}::uuid
+					  and ${claim.signupEventId} = ${eventId}::uuid
+					for update
+				`);
+
+				// No such claim in this event -> not_found (Admin Req 4.6).
+				if (claimRows.length === 0) {
+					return { ok: false, error: 'not_found', message: 'Claim not found in this event' };
+				}
+
+				const loaded = claimRows[0];
+				const fromSpotId = loaded.spot_id;
+
+				// Active = reserved (unexpired) or confirmed, under the shared lazy-expiry
+				// rule. A released claim, or a reserved claim already at/after its expiry,
+				// is not active -> not_active (Admin Req 4.5).
+				const isReservedExpired =
+					loaded.status === 'reserved' &&
+					loaded.expires_at !== null &&
+					new Date(loaded.expires_at).getTime() <= now.getTime();
+				const isActive =
+					(loaded.status === 'reserved' && !isReservedExpired) || loaded.status === 'confirmed';
+				if (!isActive) {
+					return { ok: false, error: 'not_active', message: 'This claim is not active.' };
+				}
+
+				// (b) Verify the target lane exists under this event -> else not_found
+				// (Admin Req 4.6).
+				const targetLane = await tx
+					.select({ id: lane.id })
+					.from(lane)
+					.where(and(eq(lane.id, targetLaneId), eq(lane.eventId, eventId)))
+					.limit(1);
+				if (targetLane.length === 0) {
+					return { ok: false, error: 'not_found', message: 'Lane not found in this event' };
+				}
+
+				// (c) Pick one free spot in the TARGET lane and LOCK it — identical
+				// selection to addManualClaim/fastClaim: the lazy-expiry "free" predicate
+				// + FOR UPDATE SKIP LOCKED so concurrent moves take distinct rows.
+				const picked = await tx.execute<{ id: string }>(sql`
+					select ${spot.id} as id
+					from ${spot}
+					where ${spot.laneId} = ${targetLaneId}::uuid
+					  and not exists (
+						select 1 from ${claim} c
+						where c.spot_id = ${spot.id}
+						  and c.status in ('reserved','confirmed')
+						  and not (c.status = 'reserved' and c.expires_at <= ${nowIso}::timestamptz)
+					  )
+					order by ${spot.position}
+					for update skip locked
+					limit 1
+				`);
+
+				// (f) No free spot in the target -> lane_full. The claim stays in its
+				// source lane unchanged; NO claim in the target lane is displaced — a move
+				// is never a swap (Admin Req 4.3).
+				if (picked.length === 0) {
+					return { ok: false, error: 'lane_full', message: 'This lane is full.' };
+				}
+				const toSpotId = picked[0].id;
+
+				// (d) Release any EXPIRED reservation still sitting on the chosen target
+				// spot, in a separate statement so its index change lands before the
+				// re-point — same approach fastClaim/addManualClaim use (an expired
+				// reserved row still sits in the one_active_claim_per_spot predicate and
+				// would otherwise collide with the re-point).
+				await tx
+					.update(claim)
+					.set({ status: 'released' })
+					.where(
+						and(
+							eq(claim.spotId, toSpotId),
+							eq(claim.status, 'reserved'),
+							sql`${claim.expiresAt} is not null and ${claim.expiresAt} <= ${nowIso}::timestamptz`
+						)
+					);
+
+				// (e) Re-point: move spot_id on the SAME row, guarded on the claim still
+				// being active. Status/member_id/member_display are untouched; the source
+				// spot frees the instant spot_id changes (Admin Req 4.1, 4.2).
+				const moved = await tx
+					.update(claim)
+					.set({ spotId: toSpotId })
+					.where(and(eq(claim.id, claimId), inArray(claim.status, ['reserved', 'confirmed'])))
+					.returning({ id: claim.id, spotId: claim.spotId });
+
+				// Defensive: if the guarded re-point affected 0 rows (the claim ceased to
+				// be active between the lock and here), treat it as lane_full-equivalent
+				// non-change. In practice the FOR UPDATE lock above holds the row, so this
+				// does not occur; keep the claim unchanged and report not_active.
+				if (moved.length === 0) {
+					return { ok: false, error: 'not_active', message: 'This claim is not active.' };
+				}
+
+				return { ok: true, claimId: moved[0].id, fromSpotId, toSpotId: moved[0].spotId };
+			});
+		} catch (err) {
+			// 23505 backstop, mapped via the same isUniqueViolation/constraintName
+			// helpers the other methods use. A re-point keeps the SAME row, so
+			// signup_event_id and member_id are unchanged and the per-member index
+			// cannot be violated here; the only reachable collision is the per-spot
+			// index on the last free target spot taken by a concurrent writer ->
+			// spot_taken (Admin Req 4.7 / 5.1).
+			if (isUniqueViolation(err)) {
+				return {
+					ok: false,
+					error: 'spot_taken',
+					message: 'That spot is no longer available.'
+				};
+			}
+			throw err;
+		}
+	}
+
+	/**
 	 * Req 3.3, 5.3 — per-lane available counts under the shared lazy-expiry rule.
 	 * An expired `reserved` claim is NOT active, so its spot is immediately
 	 * available again (Req 4.4) with no dependency on the sweep. This mirrors
@@ -450,4 +897,36 @@ function constraintName(err: unknown): string | undefined {
 				: undefined;
 	}
 	return undefined;
+}
+
+/**
+ * Admin Req 3.3 / 3.4 — pure validation of an administrator-entered display name
+ * for a manual add. Trims leading/trailing whitespace, then accepts the name iff
+ * the trimmed length is within the inclusive [DISPLAY_NAME_MIN, DISPLAY_NAME_MAX]
+ * bound. Mirrors the lane-name length validation in event-service.ts: no DB
+ * access, so a rejected name creates no claim (the caller returns `validation`
+ * and does nothing).
+ *
+ * Returns `{ ok: true, displayName }` with the trimmed name to insert, or
+ * `{ ok: false, fieldErrors }` carrying a single `displayName` FieldError that
+ * names the 1–80 rule.
+ */
+export function validateDisplayName(
+	displayName: unknown
+): { ok: true; displayName: string } | { ok: false; fieldErrors: FieldError[] } {
+	const trimmed = typeof displayName === 'string' ? displayName.trim() : '';
+
+	if (trimmed.length < DISPLAY_NAME_MIN || trimmed.length > DISPLAY_NAME_MAX) {
+		return {
+			ok: false,
+			fieldErrors: [
+				{
+					field: 'displayName',
+					message: `display name must be between ${DISPLAY_NAME_MIN} and ${DISPLAY_NAME_MAX} characters`
+				}
+			]
+		};
+	}
+
+	return { ok: true, displayName: trimmed };
 }
