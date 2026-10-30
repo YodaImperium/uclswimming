@@ -70,22 +70,46 @@
 		{:else}
 			<ul class="card-list" role="list">
 				{#each data.upcomingSwims as swim (swim.eventId)}
-					<li class="card">
-						<div class="card-main">
-							<p class="card-title">{formatDate(swim.swimDate)}</p>
-							<p class="card-sub">Swim at {formatTime(swim.swimTime)}</p>
-						</div>
+					<li>
+						{#if swim.signupStatus === 'open' && swim.shareToken}
+							<!--
+								An open swim with a share link is navigable: the whole card is a
+								real anchor to its claim page (/e/{token}), keyboard-focusable and
+								meeting the 44px touch target. Not-yet-open swims, and open swims
+								with no share link, stay as static cards below so a tap never leads
+								somewhere broken.
+							-->
+							<a class="card card-link" href="/e/{swim.shareToken}">
+								<div class="card-main">
+									<p class="card-title">{formatDate(swim.swimDate)}</p>
+									<p class="card-sub">Swim at {formatTime(swim.swimTime)}</p>
+								</div>
 
-						<p class="card-meta">
-							Sign-ups release: {formatDateTime(swim.releaseTime)}
-						</p>
+								<p class="card-meta">
+									Sign-ups release: {formatDateTime(swim.releaseTime)}
+								</p>
 
-						{#if swim.signupStatus === 'open'}
-							<p class="status status-open">Sign-ups open</p>
+								<span class="status status-open">Sign-ups open — tap to sign up</span>
+							</a>
 						{:else}
-							<p class="status status-pending">
-								Sign-ups not yet open — opens {formatDateTime(swim.releaseTime)}
-							</p>
+							<div class="card">
+								<div class="card-main">
+									<p class="card-title">{formatDate(swim.swimDate)}</p>
+									<p class="card-sub">Swim at {formatTime(swim.swimTime)}</p>
+								</div>
+
+								<p class="card-meta">
+									Sign-ups release: {formatDateTime(swim.releaseTime)}
+								</p>
+
+								{#if swim.signupStatus === 'open'}
+									<p class="status status-open">Sign-ups open</p>
+								{:else}
+									<p class="status status-pending">
+										Sign-ups not yet open — opens {formatDateTime(swim.releaseTime)}
+									</p>
+								{/if}
+							</div>
 						{/if}
 					</li>
 				{/each}
@@ -171,6 +195,35 @@
 		flex-direction: column;
 		gap: 0.5rem;
 		box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+	}
+
+	/*
+	 * Navigable swim card (open swim with a share link). It reuses `.card` for
+	 * layout and adds anchor affordances: no underline, inherited colour, a clear
+	 * focus ring, a subtle hover/active lift, and a comfortable minimum height so
+	 * the whole card stays a >= 44px touch target. Colours come from theme tokens.
+	 */
+	.card-link {
+		text-decoration: none;
+		color: inherit;
+		min-height: 44px;
+		cursor: pointer;
+		transition:
+			box-shadow 0.15s ease,
+			transform 0.15s ease;
+	}
+
+	.card-link:hover {
+		box-shadow: 0 2px 8px rgb(0 0 0 / 0.14);
+	}
+
+	.card-link:active {
+		transform: translateY(1px);
+	}
+
+	.card-link:focus-visible {
+		outline: 3px solid var(--color-accent-alt);
+		outline-offset: 2px;
 	}
 
 	.card-main {

@@ -17,9 +17,10 @@
 //
 //   - on `success`: reads/validates the short-lived pending-claim cookie set by
 //     the fast-claim action, confirms the reserved claim so the authenticated
-//     principal is bound to it (Req 4.6, 6.1), clears the cookie, and returns a
-//     redirect target (the returnTo claim page, which now reflects the confirmed
-//     state);
+//     principal is bound to it (Req 4.6, 6.1), clears the cookie, ESTABLISHES a
+//     session cookie via setSession so the member is recognized on later
+//     requests without re-authenticating (Req 12.4), and returns a redirect
+//     target (the returnTo claim page, which now reflects the confirmed state);
 //   - on `failed`: withholds status, confirms nothing, and returns a
 //     user-facing "authentication was unsuccessful" outcome (Req 11.4);
 //   - on `unavailable`: returns a "verification temporarily unavailable" outcome
@@ -30,14 +31,19 @@
 
 import type { AuthResult } from './provider';
 import { ClaimService } from '../services/claim-service';
+import { setSession, type SessionCookies } from './session';
 import { PENDING_CLAIM_COOKIE, type PendingClaimCookie } from '../../../routes/e/[token]/pending-claim';
 
 /**
  * The minimal cookie surface the helper needs. Both SvelteKit's `cookies`
  * object (actions and endpoints) and a test stub satisfy this, so the helper is
  * trivially unit-testable without a browser.
+ *
+ * `set` is included because on a successful login the helper establishes the
+ * session cookie via `setSession` (Req 12.4); SvelteKit's `cookies` already has
+ * `set`, so widening the interface typechecks at every caller without changes.
  */
-export interface CookieAccessor {
+export interface CookieAccessor extends SessionCookies {
 	get(name: string): string | undefined;
 	delete(name: string, opts: { path: string }): void;
 }
@@ -72,6 +78,12 @@ export interface CompleteLoginOptions {
 	claimService?: Pick<ClaimService, 'confirmClaim'>;
 	/** Injectable clock for deterministic tests. */
 	now?: Date;
+	/**
+	 * Injectable session secret, threaded to `setSession`. Defaults to the
+	 * `SESSION_SECRET` env var. Primarily for tests that exercise session
+	 * establishment without wrangling `$app/env/private`.
+	 */
+	sessionSecret?: string;
 }
 
 /** Only allow same-site relative redirects; never honour an absolute/off-site URL. */
@@ -140,6 +152,11 @@ export async function completeLogin(
 		// its purpose; clear it so it cannot be replayed on a later login.
 		cookies.delete(PENDING_CLAIM_COOKIE, { path: '/' });
 	}
+
+	// Establish the session so the member is recognized on subsequent requests
+	// without re-authenticating (Req 12.4). Done on every successful login
+	// regardless of whether a pending claim was confirmed.
+	await setSession(cookies, result.principal, { secret: options.sessionSecret });
 
 	return { status: 'redirect', location, confirmed };
 }

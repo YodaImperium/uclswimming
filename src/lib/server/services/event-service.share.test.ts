@@ -149,6 +149,7 @@ describe.skipIf(!hasRealDb)('EventService share links (real PostgreSQL)', () => 
 							const isExpired = i < nExpired;
 							await db.insert(claim).values({
 								spotId: spots[i].id,
+								signupEventId: eventId,
 								status: 'reserved',
 								memberId: `m-${randomUUID()}`,
 								memberDisplay: `Member ${i}`,

@@ -5,14 +5,18 @@
 // fast-claim so the member can authenticate and keep their reserved spot.
 //
 // All authentication goes through the single `getAuthProvider()` boundary
-// (Req 11.1); this adapter never imports a concrete provider. Because the
-// CURRENT provider is LocalAuthProvider (no external IdP; `begin()` returns no
-// redirect), the sign-in form authenticates INLINE: the action calls
-// `complete({ email, sessionToken })` with a locally minted session token. The
-// `begin().redirectUrl` branch is present so a future redirect-based
-// EntraAuthProvider slots in here without restructuring (Req 11.3) — it would
-// send the user to the IdP, which redirects back to /auth/callback (the shared
-// landing route that reuses the same completeLogin helper).
+// (Req 11.1); this adapter never imports a concrete provider. The provider is
+// consulted in `load` so the page is provider-aware (Req 12.3):
+//
+//   - EntraAuthProvider (redirect-based): `begin()` returns a `redirectUrl` to
+//     the Microsoft sign-in and persists its PKCE state into `cookies`. `load`
+//     redirects there immediately, so the email form is NEVER rendered. Entra
+//     finishes at /auth/callback (the shared landing route that reuses the same
+//     completeLogin helper).
+//   - LocalAuthProvider (dev/test fallback, no external IdP): `begin()` returns
+//     no `redirectUrl`, so `load` renders the LOCAL-only email form. The form's
+//     `default` action authenticates INLINE by calling
+//     `complete({ email, sessionToken })` with a locally minted session token.
 //
 // On a resolved AuthResult we defer to the shared `completeLogin` helper, which
 // confirms any pending reserved claim (Req 4.6/6.1), withholds status on failure
@@ -35,16 +39,37 @@ function safeReturnTo(value: FormDataEntryValue | string | null): string {
 	return value;
 }
 
-export const load: PageServerLoad = async ({ url }) => {
-	// Pass the returnTo through to the form so the POST carries it back.
-	return { returnTo: safeReturnTo(url.searchParams.get('returnTo')) };
+export const load: PageServerLoad = async ({ url, cookies }) => {
+	const returnTo = safeReturnTo(url.searchParams.get('returnTo'));
+
+	// Begin the flow through the boundary so the page is provider-aware (Req 12.3).
+	const start = await getAuthProvider().begin({ returnTo, cookies });
+	if (start.redirectUrl) {
+		// Redirect-based provider (Entra): send the browser straight to the
+		// Microsoft sign-in — the page never renders. The PKCE state was already
+		// persisted into `cookies` by begin().
+		//
+		// `start.redirectUrl` is the Microsoft Entra authorize endpoint, an
+		// EXTERNAL origin. SvelteKit's `redirect()` refuses external locations by
+		// default (redirect_external_not_allowed); a `load` cannot return a raw
+		// `Response` to bypass that, so we use the sanctioned `{ external: true }`
+		// form, which allows any external URL except `javascript:`/`data:` ones.
+		// All other redirects below stay same-site and keep the default guard.
+		throw redirect(303, start.redirectUrl, { external: true });
+	}
+
+	// Local provider: no external IdP, so render the local-only email form and
+	// carry the returnTo through so the POST sends it back.
+	return { returnTo, local: true };
 };
 
 export const actions: Actions = {
 	/**
-	 * Local sign-in. Validate the email, begin the auth (future providers may
-	 * return a redirect here), then — for the current local provider — complete
-	 * inline with a minted session token and hand the result to completeLogin.
+	 * Local sign-in. Only the LocalAuthProvider ever reaches this action: Entra
+	 * users are redirected to the Microsoft sign-in in `load` and never render
+	 * (or submit) this form. Validate the email, begin the auth (the redirectUrl
+	 * branch below stays as a defensive guard), then complete inline with a
+	 * minted session token and hand the result to completeLogin.
 	 */
 	default: async ({ request, cookies }) => {
 		const form = await request.formData();
@@ -63,21 +88,27 @@ export const actions: Actions = {
 
 		const provider = getAuthProvider();
 
-		// Begin the flow through the boundary. For a future redirect-based provider
-		// this returns an authorize URL; we would redirect there and let
-		// /auth/callback finish. LocalAuthProvider returns no redirect (Req 11.2).
-		const start = await provider.begin({ returnTo });
+		// Begin the flow through the boundary. LocalAuthProvider returns no
+		// redirect (Req 11.2). The redirectUrl branch is a defensive guard: a
+		// redirect-based provider (Entra) would already have redirected in `load`,
+		// so this form is never submitted under Entra — but if it somehow were, we
+		// still drive the browser to the IdP using the PKCE state begin() persisted.
+		const start = await provider.begin({ returnTo, cookies });
 		if (start.redirectUrl) {
-			// Forward-looking: Entra drives the browser to the IdP from here.
-			throw redirect(303, start.redirectUrl);
+			// Same external-origin case as `load`: the authorize URL is off-site, so
+			// use the `{ external: true }` form of `redirect()` to clear SvelteKit's
+			// external-URL guard. The inline local path below has no redirectUrl and
+			// its success redirect stays same-site (default guard, unchanged).
+			throw redirect(303, start.redirectUrl, { external: true });
 		}
 
 		// Local path: no external IdP, so authenticate inline. LocalAuthProvider
 		// requires a sessionToken in addition to the email; mint one locally as the
-		// stand-in credential until EntraAuthProvider is wired in.
+		// stand-in credential.
 		const sessionToken = randomUUID();
 		const result = await provider.complete({
-			callbackParams: { email, sessionToken }
+			callbackParams: { email, sessionToken },
+			cookies
 		});
 
 		const outcome = await completeLogin(result, cookies, { returnTo });
@@ -87,7 +118,7 @@ export const actions: Actions = {
 			return fail(401, { error: 'failed', email, returnTo, message: outcome.message });
 		}
 		if (outcome.status === 'unavailable') {
-			// Future Entra unreachable (Req 11.5). Local never reaches here.
+			// Entra unreachable (Req 11.5). The local path never reaches here.
 			return fail(503, { error: 'unavailable', email, returnTo, message: outcome.message });
 		}
 

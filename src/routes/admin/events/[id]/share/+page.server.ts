@@ -7,6 +7,7 @@
 // not-found message (Req 3.5) in the page rather than a hard error, so the admin
 // sees a clear explanation.
 
+import { requireAdmin } from '../../../../../lib/server/auth';
 import { EventService } from '../../../../../lib/server/services/event-service';
 import type { PageServerLoad } from './$types';
 
@@ -14,7 +15,10 @@ type SharePageData =
 	| { ok: true; eventId: string; token: string; shareUrl: string }
 	| { ok: false; message: string };
 
-export const load: PageServerLoad = async ({ params, url }): Promise<SharePageData> => {
+export const load: PageServerLoad = async ({ params, url, locals }): Promise<SharePageData> => {
+	// Req 14.4: getOrCreateShareLink WRITES a token — authorize before this load
+	// performs that write.
+	requireAdmin(locals, url.pathname + url.search);
 	const result = await new EventService().getOrCreateShareLink(params.id);
 
 	if (!result.ok) {

@@ -6,6 +6,7 @@
 // a 404 (rendered by +error.svelte). Server-only (imports a server service).
 
 import { error } from '@sveltejs/kit';
+import { requireAdmin } from '../../../../lib/server/auth';
 import {
 	EventService,
 	type AdminLaneView
@@ -17,7 +18,14 @@ interface AdminEventPageData {
 	lanes: AdminLaneView[];
 }
 
-export const load: PageServerLoad = async ({ params }): Promise<AdminEventPageData> => {
+export const load: PageServerLoad = async ({
+	params,
+	locals,
+	url
+}): Promise<AdminEventPageData> => {
+	// Req 14.5: this view reveals the claimant identity for each occupied spot —
+	// authorize the administrator before loading it.
+	requireAdmin(locals, url.pathname + url.search);
 	const result = await new EventService().getEventForAdmin(params.id);
 
 	if (!result.ok) {

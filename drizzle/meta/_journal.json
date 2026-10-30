@@ -8,6 +8,13 @@
       "when": 1792686498461,
       "tag": "0000_abnormal_hulk",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1792948395787,
+      "tag": "0001_silent_lilandra",
+      "breakpoints": true
     }
   ]
 }

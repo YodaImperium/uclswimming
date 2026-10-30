@@ -57,12 +57,28 @@ export type FastClaimResult =
 	| { ok: false; error: 'not_open'; message: string } // Req 6.2 / 6.3
 	| { ok: false; error: 'lane_full'; message: string } // Req 4.7
 	| { ok: false; error: 'spot_taken'; message: string } // Req 5.1 / 5.2
+	| { ok: false; error: 'already_claimed'; message: string } // Req 13.1 / 13.2 / 13.3
 	| { ok: false; error: 'not_found'; message: string };
 
 export type ConfirmClaimResult =
 	| { ok: true; claimId: string }
 	| { ok: false; error: 'expired'; message: string } // Req 4.6 (at/after expiry)
+	| { ok: false; error: 'already_claimed'; message: string } // Req 13.4
 	| { ok: false; error: 'not_found'; message: string };
+
+/** Req 13.2: user-facing message when a member already holds an active claim. */
+export const ALREADY_CLAIMED_MESSAGE = 'You already hold a spot in this swim.';
+
+/** Req 13.4: message when a confirm would duplicate; the earlier spot is kept. */
+export const ALREADY_CLAIMED_CONFIRM_MESSAGE =
+	'You already hold a spot in this swim; your earlier spot was kept.';
+
+/**
+ * The per-member partial unique index name used to distinguish its 23505 from
+ * the per-spot index (`one_active_claim_per_spot`), which keeps mapping to
+ * `spot_taken`.
+ */
+const PER_MEMBER_INDEX = 'one_active_claim_per_member_per_event';
 
 export interface SweptClaim {
 	claimId: string;
@@ -189,6 +205,10 @@ export class ClaimService {
 					.insert(claim)
 					.values({
 						spotId,
+						// Req 13: denormalize the event onto the claim so the per-member
+						// index applies. It is the eventId this transaction gated on, which
+						// is the event that owns the chosen spot's lane.
+						signupEventId: eventId,
 						status: 'reserved',
 						memberId: identity.memberId,
 						memberDisplay: identity.memberDisplay,
@@ -201,9 +221,23 @@ export class ClaimService {
 				return { ok: true, claimId: row.id, spotId: row.spotId, expiresAt };
 			});
 		} catch (err) {
-			// (e) The partial unique index backstop: a concurrent claim already took
-			// the spot. Reserve nothing; availability is unchanged (Req 5.1 / 5.2).
+			// (e) The partial unique index backstop. Distinguish WHICH invariant was
+			// violated by the constraint (index) name so the two collisions map to
+			// distinct outcomes, keeping both guarantees DB-enforced and race-proof:
+			//   - one_active_claim_per_member_per_event -> already_claimed (Req 13.2/13.3):
+			//     a real-identity (session) claim where the member already holds an
+			//     active claim in this event. Reserve nothing; the existing claim stands.
+			//   - one_active_claim_per_spot (or unknown)  -> spot_taken (Req 5.1/5.2):
+			//     a concurrent claim already took this spot. Reserve nothing; availability
+			//     unchanged.
 			if (isUniqueViolation(err)) {
+				if (constraintName(err) === PER_MEMBER_INDEX) {
+					return {
+						ok: false,
+						error: 'already_claimed',
+						message: ALREADY_CLAIMED_MESSAGE
+					};
+				}
 				return {
 					ok: false,
 					error: 'spot_taken',
@@ -229,24 +263,61 @@ export class ClaimService {
 	): Promise<ConfirmClaimResult> {
 		const nowIso = now.toISOString();
 
-		const updated = await this.db
-			.update(claim)
-			.set({
-				status: 'confirmed',
-				confirmedAt: now,
-				memberId: principal.id,
-				memberDisplay: principal.displayName
-			})
-			.where(
-				and(
-					eq(claim.id, claimId),
-					eq(claim.status, 'reserved'),
-					// Not expired: a null expiry never applies to a reserved fast-claim,
-					// but guard anyway; require expires_at strictly after now.
-					sql`${claim.expiresAt} is not null and ${claim.expiresAt} > ${nowIso}::timestamptz`
+		// Idempotency guard (Req 13.4 safety): if this exact claim is ALREADY
+		// confirmed to this same member, treat the confirm as a success rather than
+		// re-running the bind (which would be a no-op anyway). This keeps a repeated
+		// callback from being misread as a duplicate against the member's own row.
+		const alreadyConfirmed = await this.db
+			.select({ id: claim.id })
+			.from(claim)
+			.where(and(eq(claim.id, claimId), eq(claim.status, 'confirmed'), eq(claim.memberId, principal.id)))
+			.limit(1);
+		if (alreadyConfirmed.length > 0) {
+			return { ok: true, claimId: alreadyConfirmed[0].id };
+		}
+
+		// Attempt the bind: reserved + unexpired -> confirmed, binding the real
+		// identity. If binding `member_id = principal.id` would create a SECOND
+		// active claim for this member in the event, the UPDATE violates
+		// `one_active_claim_per_member_per_event` and raises 23505 (Req 13.4).
+		let updated: { id: string }[];
+		try {
+			updated = await this.db
+				.update(claim)
+				.set({
+					status: 'confirmed',
+					confirmedAt: now,
+					memberId: principal.id,
+					memberDisplay: principal.displayName
+				})
+				.where(
+					and(
+						eq(claim.id, claimId),
+						eq(claim.status, 'reserved'),
+						// Not expired: a null expiry never applies to a reserved fast-claim,
+						// but guard anyway; require expires_at strictly after now.
+						sql`${claim.expiresAt} is not null and ${claim.expiresAt} > ${nowIso}::timestamptz`
+					)
 				)
-			)
-			.returning({ id: claim.id });
+				.returning({ id: claim.id });
+		} catch (err) {
+			// Req 13.4: binding the identity would duplicate the member's active
+			// claim in this event. Do NOT confirm. Release THIS just-reserved spot in
+			// a fresh statement (the failing UPDATE aborted its own transaction), keep
+			// the member's existing active claim, and return already_claimed.
+			if (isUniqueViolation(err) && constraintName(err) === PER_MEMBER_INDEX) {
+				await this.db
+					.update(claim)
+					.set({ status: 'released' })
+					.where(and(eq(claim.id, claimId), eq(claim.status, 'reserved')));
+				return {
+					ok: false,
+					error: 'already_claimed',
+					message: ALREADY_CLAIMED_CONFIRM_MESSAGE
+				};
+			}
+			throw err;
+		}
 
 		if (updated.length > 0) {
 			return { ok: true, claimId: updated[0].id };
@@ -351,4 +422,32 @@ function isUniqueViolation(err: unknown): boolean {
 				: undefined;
 	}
 	return false;
+}
+
+/**
+ * The name of the violated constraint/index on a PostgreSQL unique-violation,
+ * or undefined when it cannot be determined. postgres.js exposes it as
+ * `constraint_name`; drizzle wraps the driver error so it may live on a `cause`
+ * further down the chain. We also check `constraint` for defensiveness across
+ * driver variants. Walk the same cause chain as `isUniqueViolation`.
+ *
+ * Distinguishing by name lets a per-spot collision (`one_active_claim_per_spot`)
+ * map to `spot_taken` while a per-member collision
+ * (`one_active_claim_per_member_per_event`) maps to `already_claimed`, keeping
+ * BOTH guarantees DB-enforced and race-proof (Req 5.1/5.2 vs Req 13.2/13.3).
+ */
+function constraintName(err: unknown): string | undefined {
+	let current: unknown = err;
+	for (let depth = 0; depth < 5 && current != null; depth++) {
+		if (typeof current === 'object') {
+			const obj = current as Record<string, unknown>;
+			const name = obj.constraint_name ?? obj.constraint;
+			if (typeof name === 'string' && name.length > 0) return name;
+		}
+		current =
+			typeof current === 'object' && 'cause' in current
+				? (current as { cause: unknown }).cause
+				: undefined;
+	}
+	return undefined;
 }

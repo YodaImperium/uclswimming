@@ -8,6 +8,7 @@
 // redirects back to the event page (Req 2.8). An unknown id throws a 404.
 
 import { error, fail, redirect } from '@sveltejs/kit';
+import { requireAdmin } from '../../../../../lib/server/auth';
 import {
 	EventService,
 	type FieldError,
@@ -26,7 +27,12 @@ interface LanesPageData {
 	lanes: LaneRow[];
 }
 
-export const load: PageServerLoad = async ({ params }): Promise<LanesPageData> => {
+export const load: PageServerLoad = async ({
+	params,
+	locals,
+	url
+}): Promise<LanesPageData> => {
+	requireAdmin(locals, url.pathname + url.search);
 	const result = await new EventService().getEventForAdmin(params.id);
 	if (!result.ok) {
 		throw error(404, 'This sign-up event could not be found.');
@@ -67,7 +73,9 @@ function parseRows(raw: unknown): LaneRow[] {
 }
 
 export const actions: Actions = {
-	default: async ({ request, params }) => {
+	default: async ({ request, params, locals, url }) => {
+		// Req 14.4: authorize before changing the lane configuration.
+		requireAdmin(locals, url.pathname + url.search);
 		const form = await request.formData();
 		const rows = parseRows(form.get('rows'));
 

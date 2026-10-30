@@ -7,6 +7,7 @@
 // Server-only (imports a server service).
 
 import { fail } from '@sveltejs/kit';
+import { requireAdmin } from '../../../lib/server/auth';
 import type { FieldError } from '../../../lib/server/services/event-service';
 import {
 	SocialEventService,
@@ -14,7 +15,11 @@ import {
 } from '../../../lib/server/services/social-event-service';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async (): Promise<{ socials: UpcomingSocialEvent[] }> => {
+export const load: PageServerLoad = async ({
+	locals,
+	url
+}): Promise<{ socials: UpcomingSocialEvent[] }> => {
+	requireAdmin(locals, url.pathname + url.search);
 	const socials = await new SocialEventService().listAll();
 	return { socials };
 };
@@ -29,7 +34,9 @@ function toFieldErrorMap(fieldErrors: FieldError[]): Record<string, string> {
 
 export const actions: Actions = {
 	/** Req 8.1/8.2/8.3 — create a social event; re-render with field errors on invalid input. */
-	create: async ({ request }) => {
+	create: async ({ request, locals, url }) => {
+		// Req 14.4: authorize before creating a social event.
+		requireAdmin(locals, url.pathname + url.search);
 		const form = await request.formData();
 		const title = String(form.get('title') ?? '');
 		const date = String(form.get('date') ?? '');
@@ -51,7 +58,9 @@ export const actions: Actions = {
 	},
 
 	/** Req 8.5/8.6 — delete a social event; report not-found cleanly. */
-	delete: async ({ request }) => {
+	delete: async ({ request, locals, url }) => {
+		// Req 14.4: authorize before deleting a social event.
+		requireAdmin(locals, url.pathname + url.search);
 		const form = await request.formData();
 		const id = String(form.get('id') ?? '');
 

@@ -24,19 +24,28 @@ const principal: AuthenticatedPrincipal = {
 	email: 'swimmer@example.com'
 };
 
-/** A stub cookies object backed by a plain map. */
+/** Injected session secret so setSession can mint a session without the env var. */
+const TEST_SESSION_SECRET = 'test-session-secret-complete-login';
+
+/** A stub cookies object backed by a plain map (get/set/delete). */
 function makeCookies(initial: Record<string, string> = {}): CookieAccessor & {
 	deleted: string[];
+	set: (name: string, value: string) => void;
+	store: Map<string, string>;
 } {
 	const store = new Map(Object.entries(initial));
 	const deleted: string[] = [];
 	return {
 		get: (name: string) => store.get(name),
+		set: (name: string, value: string) => {
+			store.set(name, value);
+		},
 		delete: (name: string) => {
 			store.delete(name);
 			deleted.push(name);
 		},
-		deleted
+		deleted,
+		store
 	};
 }
 
@@ -54,12 +63,15 @@ describe('completeLogin — success with a valid pending claim (Req 4.6/6.1)', (
 		const result: AuthResult = { kind: 'success', principal };
 		const outcome = await completeLogin(result, cookies, {
 			returnTo: '/e/token-abc',
-			claimService: { confirmClaim }
+			claimService: { confirmClaim },
+			sessionSecret: TEST_SESSION_SECRET
 		});
 
 		expect(confirmClaim).toHaveBeenCalledTimes(1);
 		expect(confirmClaim).toHaveBeenCalledWith('claim-1', principal, undefined);
 		expect(outcome).toEqual({ status: 'redirect', location: '/e/token-abc', confirmed: true });
+		// A session cookie is established on success (Req 12.4).
+		expect(cookies.store.has('session')).toBe(true);
 		// The pending cookie is cleared so it cannot be replayed.
 		expect(cookies.deleted).toContain(PENDING_CLAIM_COOKIE);
 	});
@@ -72,7 +84,8 @@ describe('completeLogin — success with a valid pending claim (Req 4.6/6.1)', (
 
 		const outcome = await completeLogin({ kind: 'success', principal }, cookies, {
 			returnTo: '/e/token-xyz',
-			claimService: { confirmClaim }
+			claimService: { confirmClaim },
+			sessionSecret: TEST_SESSION_SECRET
 		});
 
 		expect(confirmClaim).toHaveBeenCalledTimes(1);
@@ -88,7 +101,8 @@ describe('completeLogin — success without a pending claim', () => {
 
 		const outcome = await completeLogin({ kind: 'success', principal }, cookies, {
 			returnTo: '/e/token-abc',
-			claimService: { confirmClaim }
+			claimService: { confirmClaim },
+			sessionSecret: TEST_SESSION_SECRET
 		});
 
 		expect(confirmClaim).not.toHaveBeenCalled();
@@ -101,7 +115,8 @@ describe('completeLogin — success without a pending claim', () => {
 
 		const outcome = await completeLogin({ kind: 'success', principal }, cookies, {
 			returnTo: 'https://evil.example.com',
-			claimService: { confirmClaim }
+			claimService: { confirmClaim },
+			sessionSecret: TEST_SESSION_SECRET
 		});
 
 		expect(outcome).toEqual({ status: 'redirect', location: '/', confirmed: false });
@@ -113,7 +128,8 @@ describe('completeLogin — success without a pending claim', () => {
 
 		const outcome = await completeLogin({ kind: 'success', principal }, cookies, {
 			returnTo: '/e/token-abc',
-			claimService: { confirmClaim }
+			claimService: { confirmClaim },
+			sessionSecret: TEST_SESSION_SECRET
 		});
 
 		expect(confirmClaim).not.toHaveBeenCalled();

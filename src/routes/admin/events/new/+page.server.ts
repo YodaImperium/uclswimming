@@ -9,6 +9,7 @@
 // management page.
 
 import { fail, redirect } from '@sveltejs/kit';
+import { requireAdmin } from '../../../../lib/server/auth';
 import {
 	EventService,
 	type FieldError
@@ -38,7 +39,9 @@ function combineReleaseDateTime(date: string, time: string): string | null {
 }
 
 export const actions: Actions = {
-	default: async ({ request }) => {
+	default: async ({ request, locals, url }) => {
+		// Req 14.4: authorize before performing the create operation.
+		requireAdmin(locals, url.pathname + url.search);
 		const form = await request.formData();
 		const swimDate = String(form.get('swimDate') ?? '');
 		const swimTime = String(form.get('swimTime') ?? '');

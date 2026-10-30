@@ -173,8 +173,8 @@ describe.skipIf(!hasRealDb)('schema constraints (real PostgreSQL)', () => {
 		const laneId = await makeLane(eventId);
 		const spotId = await makeSpot(laneId);
 		const promise = sql`
-			INSERT INTO claim (spot_id, status, member_id, member_display)
-			VALUES (${spotId}, 'bogus', 'm1', 'Member One')
+			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
+			VALUES (${spotId}, ${eventId}, 'bogus', 'm1', 'Member One')
 		`;
 		await expect(promise).rejects.toMatchObject({ code: PG_CHECK_VIOLATION });
 	});
@@ -185,13 +185,13 @@ describe.skipIf(!hasRealDb)('schema constraints (real PostgreSQL)', () => {
 		const spotId = await makeSpot(laneId);
 
 		await sql`
-			INSERT INTO claim (spot_id, status, member_id, member_display)
-			VALUES (${spotId}, 'reserved', 'm1', 'Member One')
+			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
+			VALUES (${spotId}, ${eventId}, 'reserved', 'm1', 'Member One')
 		`;
 
 		const promise = sql`
-			INSERT INTO claim (spot_id, status, member_id, member_display)
-			VALUES (${spotId}, 'confirmed', 'm2', 'Member Two')
+			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
+			VALUES (${spotId}, ${eventId}, 'confirmed', 'm2', 'Member Two')
 		`;
 		await expect(promise).rejects.toMatchObject({ code: PG_UNIQUE_VIOLATION });
 	});
@@ -202,13 +202,56 @@ describe.skipIf(!hasRealDb)('schema constraints (real PostgreSQL)', () => {
 		const spotId = await makeSpot(laneId);
 
 		await sql`
-			INSERT INTO claim (spot_id, status, member_id, member_display)
-			VALUES (${spotId}, 'reserved', 'm1', 'Member One')
+			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
+			VALUES (${spotId}, ${eventId}, 'reserved', 'm1', 'Member One')
 		`;
 
 		const rows = await sql<{ id: string }[]>`
-			INSERT INTO claim (spot_id, status, member_id, member_display)
-			VALUES (${spotId}, 'released', 'm2', 'Member Two')
+			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
+			VALUES (${spotId}, ${eventId}, 'released', 'm2', 'Member Two')
+			RETURNING id
+		`;
+		expect(rows[0].id).toBeTruthy();
+	});
+
+	// --- claim: one active claim per member per event (Req 13.1/13.3/13.5) ----
+
+	it('rejects a second active claim for the same member in the same event (unique-violation 23505)', async () => {
+		// Two distinct spots in the same event, both claimed by the same member:
+		// the per-member index must reject the second active claim.
+		const eventId = await makeEvent();
+		const laneId = await makeLane(eventId);
+		const spotA = await makeSpot(laneId, 1);
+		const spotB = await makeSpot(laneId, 2);
+
+		await sql`
+			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
+			VALUES (${spotA}, ${eventId}, 'reserved', 'member-1', 'Member One')
+		`;
+
+		const promise = sql`
+			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
+			VALUES (${spotB}, ${eventId}, 'confirmed', 'member-1', 'Member One')
+		`;
+		await expect(promise).rejects.toMatchObject({ code: PG_UNIQUE_VIOLATION });
+	});
+
+	it('allows a released claim for a member who already holds an active claim in the event', async () => {
+		// A 'released' claim is outside the per-member index predicate, so the
+		// member remains free to hold exactly one active claim (Req 13.5).
+		const eventId = await makeEvent();
+		const laneId = await makeLane(eventId);
+		const spotA = await makeSpot(laneId, 1);
+		const spotB = await makeSpot(laneId, 2);
+
+		await sql`
+			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
+			VALUES (${spotA}, ${eventId}, 'reserved', 'member-1', 'Member One')
+		`;
+
+		const rows = await sql<{ id: string }[]>`
+			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
+			VALUES (${spotB}, ${eventId}, 'released', 'member-1', 'Member One')
 			RETURNING id
 		`;
 		expect(rows[0].id).toBeTruthy();

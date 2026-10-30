@@ -21,6 +21,20 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
+/** A minimal AuthCookies stub backed by a Map (LocalAuthProvider ignores it). */
+function makeCookies(): import('./provider').AuthCookies {
+	const store = new Map<string, string>();
+	return {
+		get: (name) => store.get(name),
+		set: (name, value) => {
+			store.set(name, value);
+		},
+		delete: (name) => {
+			store.delete(name);
+		}
+	};
+}
+
 const validCredential = { email: 'swimmer@example.com', sessionToken: 'local-session-123' };
 
 describe('LocalAuthProvider.complete — role assignment (Req 11.2)', () => {
@@ -122,7 +136,7 @@ describe('LocalAuthProvider — no external dependency (Req 11.2, 11.5)', () => 
 		const fetchSpy = vi.spyOn(globalThis, 'fetch');
 		const provider = new LocalAuthProvider();
 
-		const start = await provider.begin({ returnTo: '/e/some-token' });
+		const start = await provider.begin({ returnTo: '/e/some-token', cookies: makeCookies() });
 
 		expect(fetchSpy).not.toHaveBeenCalled();
 		expect(start.redirectUrl).toBeUndefined();

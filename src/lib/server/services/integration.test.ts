@@ -40,6 +40,9 @@ import { hasRealDb, rebuildSchema, skipReason, truncateAll } from './test-db';
 
 const DATABASE_URL = process.env.DATABASE_URL as string;
 
+/** Injected session secret so completeLogin's setSession works without env. */
+const TEST_SESSION_SECRET = 'integration-test-session-secret';
+
 /** A stub cookies object (SvelteKit's `cookies` surface the helper needs). */
 function makeCookies(initial: Record<string, string> = {}): CookieAccessor & {
 	deleted: string[];
@@ -48,6 +51,9 @@ function makeCookies(initial: Record<string, string> = {}): CookieAccessor & {
 	const deleted: string[] = [];
 	return {
 		get: (name) => store.get(name),
+		set: (name, value) => {
+			store.set(name, value);
+		},
 		delete: (name) => {
 			store.delete(name);
 			deleted.push(name);
@@ -198,7 +204,8 @@ describe.skipIf(!hasRealDb)('Lane Signups end-to-end integration (real PostgreSQ
 			const outcome = await completeLogin(result, cookies, {
 				returnTo: '/e/some-token',
 				claimService: claims,
-				now
+				now,
+				sessionSecret: TEST_SESSION_SECRET
 			});
 
 			expect(outcome).toEqual({

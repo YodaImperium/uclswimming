@@ -1,12 +1,15 @@
 <!--
-	Local sign-in form (Task 12, Requirement 11). The claim page links here with
-	`?returnTo=/e/{token}` after a fast-claim; signing in confirms the reserved
-	spot (Req 4.6/6.1) via the server action, then redirects back.
+	Sign-in page (Task 25, Requirements 11.1/11.2/12.3). The claim page links here
+	with `?returnTo=/e/{token}` after a fast-claim; signing in confirms the
+	reserved spot (Req 4.6/6.1), then redirects back.
 
-	This is the LOCAL stand-in sign-in surface: because LocalAuthProvider has no
-	external identity provider, we collect just an email and the server mints the
-	session token. When EntraAuthProvider is wired in, `begin()` will return a
-	redirect and this form path is bypassed in favour of /auth/callback.
+	This page is provider-aware. The server `load` consults the active provider:
+	  - Entra (redirect-based): `load` redirects straight to the Microsoft sign-in,
+	    so this page never renders for Entra. The "Redirecting…" message below is a
+	    defensive fallback only.
+	  - Local (dev/test fallback): `data.local` is true, so we render the LOCAL-only
+	    email form. LocalAuthProvider has no external IdP, so we collect just an
+	    email and the server mints the session token.
 
 	Mobile-first single column inside `.app-container`; the submit control uses
 	the shared `.control` class (>= 44x44px). Every colour/font comes from the
@@ -39,28 +42,34 @@
 		<p class="login-sub">Sign in to confirm your reserved spot.</p>
 	</header>
 
-	{#if errorMessage}
-		<p class="form-error" role="alert">{errorMessage}</p>
+	{#if data.local}
+		{#if errorMessage}
+			<p class="form-error" role="alert">{errorMessage}</p>
+		{/if}
+
+		<form method="POST" use:enhance class="login-form">
+			<input type="hidden" name="returnTo" value={returnTo} />
+
+			<label class="field">
+				<span class="field-label">Email</span>
+				<input
+					type="email"
+					name="email"
+					autocomplete="email"
+					inputmode="email"
+					placeholder="you@example.com"
+					value={emailValue}
+					required
+				/>
+			</label>
+
+			<button class="control submit" type="submit">Sign in</button>
+		</form>
+	{:else}
+		<!-- Defensive fallback: Entra users are redirected to Microsoft in `load`
+		     before this renders. -->
+		<p class="redirecting" role="status">Redirecting to sign in…</p>
 	{/if}
-
-	<form method="POST" use:enhance class="login-form">
-		<input type="hidden" name="returnTo" value={returnTo} />
-
-		<label class="field">
-			<span class="field-label">Email</span>
-			<input
-				type="email"
-				name="email"
-				autocomplete="email"
-				inputmode="email"
-				placeholder="you@example.com"
-				value={emailValue}
-				required
-			/>
-		</label>
-
-		<button class="control submit" type="submit">Sign in</button>
-	</form>
 </main>
 
 <style>
@@ -125,5 +134,11 @@
 		margin: 0;
 		color: var(--color-danger);
 		font-weight: 600;
+	}
+
+	.redirecting {
+		margin: 0;
+		color: var(--color-text);
+		opacity: 0.8;
 	}
 </style>
