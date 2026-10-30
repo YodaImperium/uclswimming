@@ -59,6 +59,10 @@ export interface AdminSpotView {
 	position: number;
 	/** The claiming member's display identity when occupied; null when available. */
 	occupantDisplay: string | null;
+	/** The active claim occupying this spot; null when the spot is free. */
+	claimId: string | null;
+	/** Whether the occupying claim was admin-added (for display); false when free. */
+	adminAdded: boolean;
 }
 
 export interface AdminLaneView {
@@ -67,6 +71,8 @@ export interface AdminLaneView {
 	spotCount: number;
 	spots: AdminSpotView[];
 }
+
+export type DeleteEventResult = { ok: true } | { ok: false; error: 'not_found'; message: string };
 
 export type GetEventForAdminResult =
 	| {
@@ -209,6 +215,13 @@ export class EventService {
 				.values({ swimDate, swimTime, releaseTime })
 				.returning({ id: signupEvent.id });
 
+			// Every event is publicly linkable from the home page, which only makes a
+			// swim card clickable when a share link exists. Create one atomically with
+			// the event (fresh high-entropy token, ~190 bits) so no event is ever a
+			// non-clickable dead end. The manual share page stays idempotent via
+			// getOrCreateShareLink.
+			await tx.insert(shareLink).values({ eventId: event.id, token: generateToken() });
+
 			for (const laneName of DEFAULT_LANES) {
 				const [createdLane] = await tx
 					.insert(lane)
@@ -230,11 +243,15 @@ export class EventService {
 	}
 
 	/**
-	 * Req 2.1–2.8: validate and atomically replace a lane configuration.
-	 * On any violation the submission is rejected with a field-specific error
-	 * and the previously persisted configuration is retained unchanged. On
-	 * success the prior lanes (and their spots/claims, via cascade) are deleted
-	 * and the new lanes with fresh spot rows are inserted in one transaction.
+	 * Req 2.1–2.8: validate and atomically apply a lane configuration, RECONCILING
+	 * it against the persisted one by lane name so unchanged lanes keep their spots
+	 * and sign-ups (claims). On any validation violation the submission is rejected
+	 * with a field-specific error and the previous configuration is retained
+	 * unchanged. Lanes only present before are removed (cascading their claims);
+	 * lanes only present in the submission are created; kept lanes grow/shrink by
+	 * the spot delta. Shrinking a lane is rejected when a spot being removed still
+	 * holds an active claim, so no sign-up is ever silently dropped. All writes run
+	 * in one transaction.
 	 */
 	async replaceLaneConfiguration(
 		eventId: string,
@@ -255,22 +272,117 @@ export class EventService {
 			return { ok: false, error: 'not_found', message: 'Signup event not found' };
 		}
 
+		// Reconcile the submitted configuration against the persisted one BY NAME
+		// (names are unique within a submission, enforced above). Matching lanes are
+		// KEPT so their spots — and therefore the sign-ups (claims) on them — survive
+		// an edit that did not change them. Only genuine changes touch the database:
+		//
+		//   - a submitted name with no existing lane  -> INSERT the lane + its spots;
+		//   - an existing lane absent from the submit  -> DELETE it (cascades claims),
+		//     i.e. the admin explicitly removed that lane;
+		//   - a kept lane whose spot count GREW        -> add the extra higher-position
+		//     spots only;
+		//   - a kept lane whose spot count SHRANK      -> remove only the now-excess
+		//     highest-position spots, but ONLY if none of them holds an ACTIVE claim;
+		//     if a to-be-removed spot has an active sign-up, REJECT the whole save so
+		//     no one is silently dropped.
+		//
+		// This replaces the previous delete-all/recreate, which wiped every sign-up
+		// even for unchanged lanes.
+		const now = new Date();
+		const normalizedKey = (name: string) => name.trim().toLowerCase();
+
+		const existingLanes = await this.db
+			.select({ id: lane.id, name: lane.name, spotCount: lane.spotCount })
+			.from(lane)
+			.where(eq(lane.eventId, eventId));
+		const existingByKey = new Map(existingLanes.map((l) => [normalizedKey(l.name), l]));
+
+		// Pre-flight the shrink-with-active-claims check OUTSIDE the write so a
+		// rejection leaves the persisted configuration untouched. For each kept lane
+		// that is shrinking, a removed spot is one whose position exceeds the new
+		// count; if any such spot still has an active claim we cannot drop it.
+		const conflictErrors: FieldError[] = [];
+		for (let i = 0; i < lanes.length; i++) {
+			const submitted = lanes[i];
+			const match = existingByKey.get(normalizedKey(submitted.name));
+			if (!match || submitted.spotCount >= match.spotCount) continue;
+
+			const blocking = await this.db
+				.select({ id: claim.id })
+				.from(spot)
+				.innerJoin(claim, and(eq(claim.spotId, spot.id), activeClaimCondition(now)))
+				.where(and(eq(spot.laneId, match.id), sql`${spot.position} > ${submitted.spotCount}`))
+				.limit(1);
+			if (blocking.length > 0) {
+				conflictErrors.push({
+					field: `lanes[${i}].spotCount`,
+					message:
+						"cannot shrink this lane: a spot being removed still has a sign-up. Remove that person first."
+				});
+			}
+		}
+		if (conflictErrors.length > 0) {
+			return { ok: false, error: "validation", fieldErrors: conflictErrors };
+		}
+
+		const submittedKeys = new Set(lanes.map((l) => normalizedKey(l.name)));
+
 		await this.db.transaction(async (tx) => {
-			// Delete the prior configuration; spots and claims cascade.
-			await tx.delete(lane).where(eq(lane.eventId, eventId));
+			// Remove lanes the admin dropped from the submission (cascades their spots
+			// and claims). Untouched lanes are never deleted.
+			const removedLaneIds = existingLanes
+				.filter((l) => !submittedKeys.has(normalizedKey(l.name)))
+				.map((l) => l.id);
+			if (removedLaneIds.length > 0) {
+				await tx.delete(lane).where(inArray(lane.id, removedLaneIds));
+			}
 
 			for (const l of lanes) {
-				const [createdLane] = await tx
-					.insert(lane)
-					.values({ eventId, name: l.name.trim(), spotCount: l.spotCount })
-					.returning({ id: lane.id });
+				const trimmedName = l.name.trim();
+				const match = existingByKey.get(normalizedKey(l.name));
 
-				await tx.insert(spot).values(
-					Array.from({ length: l.spotCount }, (_, i) => ({
-						laneId: createdLane.id,
-						position: i + 1
-					}))
-				);
+				if (!match) {
+					// New lane: insert it with a full set of spots.
+					const [createdLane] = await tx
+						.insert(lane)
+						.values({ eventId, name: trimmedName, spotCount: l.spotCount })
+						.returning({ id: lane.id });
+					await tx.insert(spot).values(
+						Array.from({ length: l.spotCount }, (_, i) => ({
+							laneId: createdLane.id,
+							position: i + 1
+						}))
+					);
+					continue;
+				}
+
+				// Kept lane: keep the row (and its surviving spots + claims). Update the
+				// stored name to the submitted casing/spot count, then add or trim spots
+				// only by the delta.
+				if (match.name !== trimmedName || match.spotCount !== l.spotCount) {
+					await tx
+						.update(lane)
+						.set({ name: trimmedName, spotCount: l.spotCount })
+						.where(eq(lane.id, match.id));
+				}
+
+				if (l.spotCount > match.spotCount) {
+					// Grow: append the new higher-position spots (existing ones untouched).
+					await tx.insert(spot).values(
+						Array.from({ length: l.spotCount - match.spotCount }, (_, i) => ({
+							laneId: match.id,
+							position: match.spotCount + i + 1
+						}))
+					);
+				} else if (l.spotCount < match.spotCount) {
+					// Shrink: delete only the now-excess highest-position spots (the
+					// pre-flight above guarantees none holds an active claim). Any
+					// released/expired claim on those spots cascades away.
+					await tx
+						.delete(spot)
+						.where(and(eq(spot.laneId, match.id), sql`position > ${l.spotCount}`));
+				}
 			}
 		});
 
@@ -393,7 +505,9 @@ export class EventService {
 				spotId: spot.id,
 				laneId: spot.laneId,
 				position: spot.position,
-				occupantDisplay: claim.memberDisplay
+				occupantDisplay: claim.memberDisplay,
+				claimId: claim.id,
+				adminAdded: claim.adminAdded
 			})
 			.from(spot)
 			.leftJoin(claim, and(eq(claim.spotId, spot.id), activeClaimCondition(now)))
@@ -405,7 +519,9 @@ export class EventService {
 			list.push({
 				spotId: row.spotId,
 				position: row.position,
-				occupantDisplay: row.occupantDisplay ?? null
+				occupantDisplay: row.occupantDisplay ?? null,
+				claimId: row.claimId ?? null,
+				adminAdded: row.adminAdded ?? false
 			});
 			byLane.set(row.laneId, list);
 		}
@@ -418,6 +534,24 @@ export class EventService {
 		}));
 
 		return { ok: true, event, lanes: laneViews };
+	}
+
+	/**
+	 * Delete a signup event. The DB schema cascades the delete, so removing the
+	 * signup_event row also removes its lanes, spots, claims, and share link
+	 * automatically. Returns not_found when no event matched the given id.
+	 */
+	async deleteEvent(eventId: string): Promise<DeleteEventResult> {
+		const deleted = await this.db
+			.delete(signupEvent)
+			.where(eq(signupEvent.id, eventId))
+			.returning({ id: signupEvent.id });
+
+		if (deleted.length === 0) {
+			return { ok: false, error: 'not_found', message: 'Signup event not found' };
+		}
+
+		return { ok: true };
 	}
 
 	/**
