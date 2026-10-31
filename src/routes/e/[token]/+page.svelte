@@ -1,19 +1,20 @@
 <!--
-	Share-link claim interface (Task 11, Requirements 3.3, 4.1–4.3, 4.5, 4.7,
-	5.2, 6.2), redesigned Luma-style: a single centered column (max 640px) with
-	a calendar-style date block in the header, status panels, and one LaneCard
-	per lane showing who has already signed up. Mobile-first (Req 9); all
-	colours/fonts come from theme tokens (Req 10.1/10.3 — no hex literals).
+	Share-link claim interface (Requirements 3.3, 4.1–4.3, 4.5, 4.7, 5.2, 6.2),
+	whole-week view: a share token resolves to a WEEK, and the page shows every
+	swim in it on a single page. Each swim is a ROW (day + time header) and its
+	lanes sit side by side on wide screens, collapsing to a single column on
+	mobile (Req 9). All colours/fonts come from theme tokens (Req 10 — no hex
+	literals). The LaneCard component is reused for every lane.
 
 	Content comes from +page.server.ts:
-	  - event:  the swim this link is for (date/time);
-	  - lanes:  each lane with name, availability, and the occupant list;
-	  - form:   the result of the `claim` action — on success it carries the
-	            claimId + expiresAt driving the live 3-minute countdown (Req 4.3)
-	            and the authenticate prompt; on failure a per-lane error message.
+	  - week:  the week this link is for (its single release time);
+	  - swims: each swim with its date/time and lanes (availability + occupants);
+	  - form:  the result of the `claim` action — on success it carries the
+	           claimId + expiresAt driving the live 3-minute countdown (Req 4.3)
+	           and the authenticate prompt, plus the swimId/laneId it applied to;
+	           on failure a per-lane error message scoped to its swim+lane.
 -->
 <script lang="ts">
-	import { enhance } from '$app/forms';
 	import type { ActionData, PageData } from './$types';
 	import LaneCard from '#lib/components/LaneCard.svelte';
 
@@ -25,10 +26,14 @@
 	const signedIn = $derived(data.signedIn);
 	const confirmed = $derived(form && 'confirmed' in form && form.confirmed === true);
 	const claimed = $derived(form && 'claimed' in form && form.claimed === true);
-	const alreadyClaimed = $derived(
-		form && 'error' in form && form.error === 'already_claimed'
-	);
+	const alreadyClaimed = $derived(form && 'error' in form && form.error === 'already_claimed');
 
+	// The swim + lane a per-lane error applies to (so only that card shows it).
+	const erroredSwimId = $derived.by((): string | null => {
+		if (!form || claimed || confirmed || alreadyClaimed) return null;
+		if ('swimId' in form && typeof form.swimId === 'string') return form.swimId;
+		return null;
+	});
 	const erroredLaneId = $derived.by((): string | null => {
 		if (!form || claimed || confirmed || alreadyClaimed) return null;
 		if ('laneId' in form && typeof form.laneId === 'string') return form.laneId;
@@ -76,25 +81,30 @@
 		});
 	}
 
-	/** "YYYY-MM-DD" -> { month: 'NOV', day: '03' } for the date block. */
-	const dateBlock = $derived.by(() => {
-		const d = new Date(`${data.event.swimDate}T00:00:00Z`);
+	function formatTime(hms: string): string {
+		return hms.slice(0, 5);
+	}
+
+	/** "YYYY-MM-DD" -> { month: 'NOV', day: '03' } for a swim's date block. */
+	function dateBlock(ymd: string): { month: string; day: string } {
+		const d = new Date(`${ymd}T00:00:00Z`);
 		if (isNaN(d.getTime())) return { month: '', day: '' };
 		return {
 			month: d.toLocaleDateString('en', { month: 'short', timeZone: 'UTC' }).toUpperCase(),
 			day: d.toLocaleDateString('en', { day: '2-digit', timeZone: 'UTC' })
 		};
-	});
-
-	function formatTime(hms: string): string {
-		return hms.slice(0, 5);
 	}
 
-	/** Total signed up across all lanes. */
+	/** Totals across the whole week for the hero summary. */
 	const totalSignedUp = $derived(
-		data.lanes.reduce((sum, l) => sum + (l.spotCount - l.available), 0)
+		data.swims.reduce(
+			(sum, s) => sum + s.lanes.reduce((ls, l) => ls + (l.spotCount - l.available), 0),
+			0
+		)
 	);
-	const totalSpots = $derived(data.lanes.reduce((sum, l) => sum + l.spotCount, 0));
+	const totalSpots = $derived(
+		data.swims.reduce((sum, s) => sum + s.lanes.reduce((ls, l) => ls + l.spotCount, 0), 0)
+	);
 </script>
 
 <svelte:head>
@@ -102,18 +112,12 @@
 </svelte:head>
 
 <main class="page">
-	<!-- Event hero: date block + title + meta, Luma-style -->
+	<!-- Week hero -->
 	<header class="event-hero">
-		<div class="date-block" aria-hidden="true">
-			<span class="date-month">{dateBlock.month}</span>
-			<span class="date-day">{dateBlock.day}</span>
-		</div>
 		<div class="event-info">
 			<h1 class="event-title">UCL Swimming</h1>
-			<p class="event-meta">{formatDate(data.event.swimDate)} · Swim at {formatTime(data.event.swimTime)}</p>
-			<p class="event-count">
-				{totalSignedUp} of {totalSpots} spots taken
-			</p>
+			<p class="event-meta">Sign up for this week’s swims</p>
+			<p class="event-count">{totalSignedUp} of {totalSpots} spots taken this week</p>
 			{#if signedIn}
 				<p class="signed-in" aria-live="polite">
 					Signed in as <strong>{signedIn.displayName}</strong>
@@ -157,33 +161,52 @@
 		<p class="banner banner-error" role="alert">{form.message}</p>
 	{/if}
 
-	<!-- Lanes -->
-	<section aria-labelledby="lanes-heading" class="lanes-section">
-		<h2 id="lanes-heading" class="section-title">Choose a lane</h2>
+	<!-- The week, one row per swim -->
+	{#if data.swims.length === 0}
+		<p class="empty-state">No swims have been scheduled for this week yet.</p>
+	{:else}
+		{#each data.swims as swim (swim.swimId)}
+			<section class="swim-row" aria-labelledby={`swim-${swim.swimId}`}>
+				<div class="swim-header">
+					<div class="date-block" aria-hidden="true">
+						<span class="date-month">{dateBlock(swim.swimDate).month}</span>
+						<span class="date-day">{dateBlock(swim.swimDate).day}</span>
+					</div>
+					<div class="swim-heading-text">
+						<h2 id={`swim-${swim.swimId}`} class="swim-title">{formatDate(swim.swimDate)}</h2>
+						<p class="swim-time">Swim at {formatTime(swim.swimTime)}</p>
+					</div>
+				</div>
 
-		<div class="lane-list">
-			{#each data.lanes as lane (lane.laneId)}
-				<LaneCard
-					{lane}
-					disabled={Boolean(claimed || confirmed)}
-					errorMessage={erroredLaneId === lane.laneId && form && 'message' in form
-						? String(form.message)
-						: null}
-				/>
-			{/each}
-		</div>
-	</section>
+				<div class="lane-grid">
+					{#each swim.lanes as lane (lane.laneId)}
+						<LaneCard
+							{lane}
+							swimId={swim.swimId}
+							disabled={Boolean(claimed || confirmed)}
+							errorMessage={erroredSwimId === swim.swimId &&
+							erroredLaneId === lane.laneId &&
+							form &&
+							'message' in form
+								? String(form.message)
+								: null}
+						/>
+					{/each}
+				</div>
+			</section>
+		{/each}
+	{/if}
 </main>
 
 <style>
 	/*
-	 * Luma-style mobile-first single column. Centered card column max 640px,
-	 * generous padding, theme tokens only (Req 10.3). No fixed widths — no
-	 * horizontal scroll on phones (Req 9.3/9.4).
+	 * Mobile-first single column. The page column is wide enough to lay out 2–3
+	 * lanes side by side on larger screens (the lane grid handles the responsive
+	 * columns); on a phone every lane stacks. Theme tokens only (Req 10.3).
 	 */
 	.page {
 		width: 100%;
-		max-width: 40rem; /* 640px */
+		max-width: 64rem; /* room for a few lanes side by side on desktop */
 		margin-inline: auto;
 		padding: 1.5rem 1rem 3rem;
 		display: flex;
@@ -191,41 +214,10 @@
 		gap: 1.5rem;
 	}
 
-	/* Event hero: date block + info side by side (Luma's calendar-icon pattern) */
 	.event-hero {
 		display: flex;
 		gap: 1rem;
 		align-items: flex-start;
-	}
-
-	.date-block {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		width: 4.5rem;
-		height: 4.5rem;
-		flex-shrink: 0;
-		background-color: var(--color-surface);
-		border: 1px solid var(--color-header-border);
-		border-radius: 0.75rem;
-		box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
-	}
-
-	.date-month {
-		font-size: 0.6875rem;
-		font-weight: 700;
-		letter-spacing: 0.08em;
-		color: var(--color-mistral-primary);
-		line-height: 1;
-	}
-
-	.date-day {
-		font-size: 1.5rem;
-		font-weight: 700;
-		color: var(--color-ink);
-		line-height: 1.2;
-		font-variant-numeric: tabular-nums;
 	}
 
 	.event-info {
@@ -355,14 +347,59 @@
 		outline-offset: 2px;
 	}
 
-	/* Lanes section */
-	.lanes-section {
+	/* One swim row: a date-block + title header, then its lanes in a grid. */
+	.swim-row {
 		display: flex;
 		flex-direction: column;
 		gap: 0.875rem;
+		border-top: 1px solid var(--color-header-border);
+		padding-top: 1.25rem;
 	}
 
-	.section-title {
+	.swim-header {
+		display: flex;
+		gap: 0.875rem;
+		align-items: center;
+	}
+
+	.date-block {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		width: 3.5rem;
+		height: 3.5rem;
+		flex-shrink: 0;
+		background-color: var(--color-surface);
+		border: 1px solid var(--color-header-border);
+		border-radius: 0.75rem;
+		box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+	}
+
+	.date-month {
+		font-size: 0.625rem;
+		font-weight: 700;
+		letter-spacing: 0.08em;
+		color: var(--color-mistral-primary);
+		line-height: 1;
+	}
+
+	.date-day {
+		font-size: 1.25rem;
+		font-weight: 700;
+		color: var(--color-ink);
+		line-height: 1.2;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.swim-heading-text {
+		display: flex;
+		flex-direction: column;
+		gap: 0.1rem;
+		min-width: 0;
+	}
+
+	.swim-title {
 		margin: 0;
 		font-size: 1.0625rem;
 		font-weight: 700;
@@ -370,9 +407,27 @@
 		letter-spacing: -0.01em;
 	}
 
-	.lane-list {
-		display: flex;
-		flex-direction: column;
+	.swim-time {
+		margin: 0;
+		font-size: 0.875rem;
+		color: var(--color-nav-text);
+	}
+
+	/*
+	 * Responsive lane grid: one column on mobile (Req 9.1/9.3 — no horizontal
+	 * scroll), filling to 2–3 columns as width allows. `auto-fit` + a minmax
+	 * track width keeps each lane card comfortably wide before wrapping.
+	 */
+	.lane-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
 		gap: 0.875rem;
+	}
+
+	.empty-state {
+		margin: 0;
+		color: var(--color-text);
+		opacity: 0.75;
+		font-style: italic;
 	}
 </style>

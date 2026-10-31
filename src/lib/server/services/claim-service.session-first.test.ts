@@ -91,22 +91,21 @@ describe.skipIf(!hasRealDb)(
 		});
 
 		/** Seed one OPEN event with a lane wide enough that spot scarcity is never the blocker. */
-		async function seedOpenEvent(spotCount: number): Promise<{ eventId: string; laneId: string }> {
+		async function seedOpenSwim(spotCount: number): Promise<{ swimId: string; laneId: string }> {
 			const now = new Date();
 			const swim = new Date(now.getTime() + 365 * 86_400_000);
 			const swimDate = swim.toISOString().slice(0, 10);
-			const created = await events.createEvent(
-				{ swimDate, swimTime: '18:00', releaseTime: new Date(now.getTime() - 60_000) },
-				now
-			);
-			if (!created.ok) throw new Error('seed event failed: ' + JSON.stringify(created));
-			const eventId = created.eventId;
-			const replaced = await events.replaceLaneConfiguration(eventId, [
+			const week = await events.createWeek({ releaseTime: new Date(now.getTime() - 60_000) });
+	if (!week.ok) throw new Error("seed week failed: " + JSON.stringify(week));
+	const added = await events.addSwim(week.weekId, { swimDate, swimTime: '18:00' }, now);
+	if (!added.ok) throw new Error("seed swim failed: " + JSON.stringify(added));
+	const swimId = added.swimId;
+			const replaced = await events.replaceLaneConfiguration(swimId, [
 				{ name: 'Lane A', spotCount }
 			]);
 			if (!replaced.ok) throw new Error('seed lane failed');
-			const [l] = await poolClient`select id from lane where event_id = ${eventId}`;
-			return { eventId, laneId: (l as { id: string }).id };
+			const [l] = await poolClient`select id from lane where swim_id = ${swimId}`;
+			return { swimId, laneId: (l as { id: string }).id };
 		}
 
 		// Feature: lane-signups, Property 25: a valid session is detected and binds
@@ -123,7 +122,7 @@ describe.skipIf(!hasRealDb)(
 					async (spots, name) => {
 						await truncateAll(sql);
 						const now = new Date();
-						const { eventId, laneId } = await seedOpenEvent(spots);
+						const { swimId, laneId } = await seedOpenSwim(spots);
 
 						// A verified member identity carried in a valid session.
 						const principal: AuthenticatedPrincipal = {
@@ -144,7 +143,7 @@ describe.skipIf(!hasRealDb)(
 						// (2) Req 12.2 — session-first claim: claim with the REAL session
 						// identity, then confirm immediately (what the action does for a
 						// signed-in member).
-						const claimed = await claims.fastClaim(eventId, laneId, {
+						const claimed = await claims.fastClaim(swimId, laneId, {
 							memberId: session.id,
 							memberDisplay: session.displayName
 						});
@@ -173,7 +172,7 @@ describe.skipIf(!hasRealDb)(
 
 						// (3) Req 13.2 — a second claim by the SAME member is rejected as
 						// already_claimed (the session identity drives the one-per-event rule).
-						const second = await claims.fastClaim(eventId, laneId, {
+						const second = await claims.fastClaim(swimId, laneId, {
 							memberId: session.id,
 							memberDisplay: session.displayName
 						});

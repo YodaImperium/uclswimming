@@ -166,38 +166,39 @@ describe.skipIf(!hasRealDb)('admin signup-management authorization — admin pro
 			const db = drizzle(sql, { schema });
 			const events = new EventService(db);
 
-			// Seed a real event so the handlers exercise their full body under an
-			// authorized admin session.
+			// Seed a real week + swim so the handlers exercise their full body under
+			// an authorized admin session.
 			const swimDate = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
-			const created = await events.createEvent({
-				swimDate,
-				swimTime: '18:00',
-				releaseTime: new Date(`${swimDate}T10:00:00Z`)
-			});
-			expect(created.ok).toBe(true);
-			if (!created.ok) return;
-			const eventId = created.eventId;
+			const week = await events.createWeek({ releaseTime: new Date(`${swimDate}T10:00:00Z`) });
+			expect(week.ok).toBe(true);
+			if (!week.ok) return;
+			const eventId = week.weekId;
+			const addedSwim = await events.addSwim(eventId, { swimDate, swimTime: '18:00' });
+			expect(addedSwim.ok).toBe(true);
+			if (!addedSwim.ok) return;
+			const swimId = addedSwim.swimId;
 
-			const admin = await events.getEventForAdmin(eventId);
+			const admin = await events.getWeekForAdmin(eventId);
 			expect(admin.ok).toBe(true);
 			if (!admin.ok) return;
-			const [laneA, laneB] = admin.lanes;
+			const [laneA, laneB] = admin.swims[0].lanes;
 
 			// removeClaim with an absent claim: the guard passes, so the action
 			// proceeds to the service, which returns not_found -> the action throws a
 			// 404 (NOT a 303/403). Either way it is past the authorization boundary.
 			const removeThrown = await capture(() =>
 				actions.removeClaim(
-					makeActionEvent(adminSession, eventId, { claimId: randomUUID() })
+					makeActionEvent(adminSession, eventId, { swimId, claimId: randomUUID() })
 				)
 			);
 			expectPastGuard(removeThrown);
 
 			// addManualClaim into a real lane: the authorized admin add succeeds and
-			// the action throws a 303 redirect BACK to the event page (not to login).
+			// the action throws a 303 redirect BACK to the week page (not to login).
 			const addThrown = await capture(() =>
 				actions.addManualClaim(
 					makeActionEvent(adminSession, eventId, {
+						swimId,
 						laneId: laneA.laneId,
 						displayName: 'Authorized Add'
 					})
@@ -206,10 +207,10 @@ describe.skipIf(!hasRealDb)('admin signup-management authorization — admin pro
 			expect(addThrown).toMatchObject({ status: 303, location: `/admin/events/${eventId}` });
 
 			// moveClaim: load the freshly added claim and move it to the other lane.
-			const afterAdd = await events.getEventForAdmin(eventId);
+			const afterAdd = await events.getWeekForAdmin(eventId);
 			expect(afterAdd.ok).toBe(true);
 			if (!afterAdd.ok) return;
-			const occupied = afterAdd.lanes
+			const occupied = afterAdd.swims[0].lanes
 				.flatMap((l) => l.spots)
 				.find((s) => s.claimId !== null);
 			expect(occupied?.claimId).toBeTruthy();
@@ -217,6 +218,7 @@ describe.skipIf(!hasRealDb)('admin signup-management authorization — admin pro
 			const moveThrown = await capture(() =>
 				actions.moveClaim(
 					makeActionEvent(adminSession, eventId, {
+						swimId,
 						claimId: occupied!.claimId as string,
 						targetLaneId: laneB.laneId
 					})

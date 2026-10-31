@@ -14,42 +14,63 @@ import {
 import { sql } from 'drizzle-orm';
 
 /**
- * signup_event — a single swim session configured by an administrator.
- * Req 1.4: release time must be on or before the combined swim date + time.
+ * signup_event — a WEEK of swims configured by an administrator.
+ *
+ * A week holds the SINGLE release time that gates every swim in the week at
+ * once (Req: "we release them all at once"). The individual dated sessions live
+ * in the `swim` table below; the week itself carries no date/time of its own.
+ *
+ * The table keeps the historical name `signup_event` (its rows now represent a
+ * week) so the many foreign keys, the auth layer, and the sweep endpoint do not
+ * churn; the TypeScript concept is "week".
  */
-export const signupEvent = pgTable(
-	'signup_event',
-	{
-		id: uuid('id').defaultRandom().primaryKey(),
-		swimDate: date('swim_date').notNull(),
-		swimTime: time('swim_time').notNull(),
-		releaseTime: timestamp('release_time', { withTimezone: true }).notNull(),
-		createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull()
-	},
-	(t) => [
-		check('release_before_swim', sql`${t.releaseTime} <= (${t.swimDate} + ${t.swimTime})`)
-	]
-);
+export const signupEvent = pgTable('signup_event', {
+	id: uuid('id').defaultRandom().primaryKey(),
+	releaseTime: timestamp('release_time', { withTimezone: true }).notNull(),
+	createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull()
+});
 
 /**
- * lane — a named grouping of spots within a signup event.
- * Req 2.2/2.3/2.6/2.7: name 1..40 trimmed and unique per event; spot_count 1..50.
+ * swim — a single dated, timed session within a week.
+ *
+ * Multiple swims may share a calendar date (e.g. a morning and an evening
+ * session). The release-before-swim rule (release_time <= swim_date + swim_time)
+ * is no longer a table CHECK — release lives on the week and the date/time on
+ * the swim — so it is enforced in EventService.addSwim against the week's stored
+ * release time.
  */
-export const lane = pgTable(
-	'lane',
+export const swim = pgTable(
+	'swim',
 	{
 		id: uuid('id').defaultRandom().primaryKey(),
 		eventId: uuid('event_id')
 			.notNull()
 			.references(() => signupEvent.id, { onDelete: 'cascade' }),
+		swimDate: date('swim_date').notNull(),
+		swimTime: time('swim_time').notNull()
+	},
+	(t) => [index('swim_by_event').on(t.eventId)]
+);
+
+/**
+ * lane — a named grouping of spots within a SWIM.
+ * Req 2.2/2.3/2.6/2.7: name 1..40 trimmed and unique per swim; spot_count 1..50.
+ */
+export const lane = pgTable(
+	'lane',
+	{
+		id: uuid('id').defaultRandom().primaryKey(),
+		swimId: uuid('swim_id')
+			.notNull()
+			.references(() => swim.id, { onDelete: 'cascade' }),
 		name: text('name').notNull(),
 		spotCount: integer('spot_count').notNull()
 	},
 	(t) => [
 		check('lane_name_length', sql`char_length(btrim(${t.name})) between 1 and 40`),
 		check('lane_spot_range', sql`${t.spotCount} between 1 and 50`),
-		uniqueIndex('lane_name_unique_per_event').on(t.eventId, t.name),
-		index('lane_by_event').on(t.eventId)
+		uniqueIndex('lane_name_unique_per_swim').on(t.swimId, t.name),
+		index('lane_by_swim').on(t.swimId)
 	]
 );
 
@@ -85,13 +106,13 @@ export const claim = pgTable(
 		spotId: uuid('spot_id')
 			.notNull()
 			.references(() => spot.id, { onDelete: 'cascade' }),
-		// Req 13: the event that scopes the per-member rule. Denormalized from the
-		// chosen spot's lane/event and set at INSERT time. The per-member partial
-		// unique index needs (event, member) on the claim row, and carrying the
-		// event id directly avoids a spot->lane->event join on the hot claim path.
-		signupEventId: uuid('signup_event_id')
+		// Req 13: the SWIM that scopes the per-member rule. Denormalized from the
+		// chosen spot's lane/swim and set at INSERT time. The per-member partial
+		// unique index needs (swim, member) on the claim row, and carrying the
+		// swim id directly avoids a spot->lane->swim join on the hot claim path.
+		swimId: uuid('swim_id')
 			.notNull()
-			.references(() => signupEvent.id, { onDelete: 'cascade' }),
+			.references(() => swim.id, { onDelete: 'cascade' }),
 		status: text('status').notNull(), // 'reserved' | 'confirmed' | 'released'
 		memberId: text('member_id').notNull(), // identity captured at claim time (Req 6.1)
 		memberDisplay: text('member_display').notNull(), // shown to admin per occupied spot (Req 6.5)
@@ -107,22 +128,23 @@ export const claim = pgTable(
 			.on(t.spotId)
 			.where(sql`${t.status} in ('reserved','confirmed')`),
 		// Req 13.1 / 13.3: THE per-member invariant — at most one ACTIVE claim per
-		// member per event. Partial on the same active-status predicate as the
-		// capacity index, so a 'released'/expired-then-swept claim frees the member
-		// to claim again (Req 13.5). A provisional fast-claim carries a random
-		// member_id, so this index does not catch a duplicate until confirmClaim
-		// binds the real identity.
-		uniqueIndex('one_active_claim_per_member_per_event')
-			.on(t.signupEventId, t.memberId)
+		// member per SWIM. A member may hold one claim in each swim of a week (e.g.
+		// Monday and Wednesday) but never two in the same swim. Partial on the same
+		// active-status predicate as the capacity index, so a 'released'/expired-
+		// then-swept claim frees the member to claim again in that swim (Req 13.5).
+		// A provisional fast-claim carries a random member_id, so this index does
+		// not catch a duplicate until confirmClaim binds the real identity.
+		uniqueIndex('one_active_claim_per_swim_per_member')
+			.on(t.swimId, t.memberId)
 			.where(sql`${t.status} in ('reserved','confirmed')`),
-		index('claim_by_event').on(t.signupEventId),
+		index('claim_by_swim').on(t.swimId),
 		check('status_valid', sql`${t.status} in ('reserved','confirmed','released')`)
 	]
 );
 
 /**
- * share_link — a unique URL generated for a signup event.
- * Req 3.1: token unique across all events. Req 3.2: one link per event.
+ * share_link — a unique URL generated for a week.
+ * Req 3.1: token unique across all weeks. Req 3.2: one link per week.
  */
 export const shareLink = pgTable(
 	'share_link',
@@ -156,8 +178,12 @@ export const socialEvent = pgTable(
 );
 
 // Inferred row types for use by services.
+// `SignupEvent` is a week (the table keeps its historical name).
 export type SignupEvent = typeof signupEvent.$inferSelect;
 export type NewSignupEvent = typeof signupEvent.$inferInsert;
+
+export type Swim = typeof swim.$inferSelect;
+export type NewSwim = typeof swim.$inferInsert;
 
 export type Lane = typeof lane.$inferSelect;
 export type NewLane = typeof lane.$inferInsert;

@@ -16,6 +16,7 @@
 		"db:push": "drizzle-kit push",
 		"db:generate": "drizzle-kit generate",
 		"db:migrate": "drizzle-kit migrate",
+		"db:reset": "node --env-file=.env scripts/reset-db.mjs",
 		"db:studio": "drizzle-kit studio"
 	},
 	"devDependencies": {

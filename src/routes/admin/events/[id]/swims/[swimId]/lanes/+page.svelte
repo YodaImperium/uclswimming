@@ -1,8 +1,8 @@
 <!--
-	Edit lane configuration (Task 13, Req 2.1–2.8). A dynamic add/remove-row
-	editor: `rows` is a $state array of { name, spotCount }. The rows are
+	Edit the lane configuration for ONE SWIM (Task 4, Req 2.1–2.8). A dynamic
+	add/remove-row editor: `rows` is a $state array of { name, spotCount },
 	serialized to JSON into a hidden field on submit and parsed server-side; the
-	whole config replaces the previous one via replaceLaneConfiguration.
+	whole config replaces the swim's previous one via replaceLaneConfiguration.
 
 	On validation failure the action returns `fieldErrors` (keyed `lanes`,
 	`lanes[i].name`, `lanes[i].spotCount`) and the submitted `rows`, which seed
@@ -21,9 +21,6 @@
 		spotCount: string;
 	}
 
-	// Seed once from a failed submission's rows if present, otherwise the loaded
-	// config. `untrack` makes the initial-only read explicit (the editor owns the
-	// rows after mount; prop changes should not clobber in-progress edits).
 	const initialRows: LaneRow[] = untrack(() =>
 		form?.rows && form.rows.length > 0
 			? form.rows.map((r) => ({ name: r.name, spotCount: r.spotCount }))
@@ -34,10 +31,27 @@
 		initialRows.length > 0 ? initialRows : [{ name: '', spotCount: '10' }]
 	);
 
-	// Serialized payload kept in sync with the editable rows for the hidden field.
 	const serializedRows = $derived(JSON.stringify(rows));
 
 	const fieldErrors = $derived(form?.fieldErrors ?? {});
+
+	/** "YYYY-MM-DD" -> e.g. "Mon 3 Nov 2025" (UTC). */
+	function formatDate(ymd: string): string {
+		const d = new Date(`${ymd}T00:00:00Z`);
+		if (isNaN(d.getTime())) return ymd;
+		return d.toLocaleDateString(undefined, {
+			weekday: 'short',
+			day: 'numeric',
+			month: 'short',
+			year: 'numeric',
+			timeZone: 'UTC'
+		});
+	}
+
+	/** "HH:MM:SS" -> "HH:MM". */
+	function formatTime(hms: string): string {
+		return hms.slice(0, 5);
+	}
 
 	function addRow() {
 		rows.push({ name: '', spotCount: '10' });
@@ -55,12 +69,15 @@
 <main class="app-container">
 	<header class="admin-header">
 		<h1>Edit lanes</h1>
-		<p class="tagline">1–20 lanes, each 1–50 spots. Names must be unique.</p>
+		<p class="tagline">
+			{formatDate(data.swimDate)} at {formatTime(data.swimTime)} · 1–20 lanes, each 1–50 spots.
+			Names must be unique.
+		</p>
 	</header>
 
-	<nav class="admin-actions" aria-label="Event actions">
+	<nav class="admin-actions" aria-label="Week actions">
 		<a class="control control-secondary" href={`/admin/events/${data.eventId}`}>
-			Back to event
+			Back to week
 		</a>
 	</nav>
 

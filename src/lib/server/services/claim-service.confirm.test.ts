@@ -40,26 +40,22 @@ function principal(): AuthenticatedPrincipal {
 	};
 }
 
-async function seedOpenEventWithSpot(
+async function seedOpenSwimWithSpot(
 	events: EventService,
 	now: Date
-): Promise<{ eventId: string; laneId: string }> {
+): Promise<{ swimId: string; laneId: string }> {
 	const swim = new Date(now.getTime() + 365 * 86_400_000);
 	const swimDate = swim.toISOString().slice(0, 10);
-	const created = await events.createEvent(
-		{
-			swimDate,
-			swimTime: '18:00',
-			releaseTime: new Date(now.getTime() - 60_000)
-		},
-		now // use the same clock for the "swim date not earlier than today" check
-	);
-	if (!created.ok) throw new Error('seed event failed: ' + JSON.stringify(created));
-	const eventId = created.eventId;
-	const replaced = await events.replaceLaneConfiguration(eventId, [{ name: 'Lane A', spotCount: 1 }]);
+	const week = await events.createWeek({ releaseTime: new Date(now.getTime() - 60_000) });
+	if (!week.ok) throw new Error('seed week failed: ' + JSON.stringify(week));
+	// use the same clock for the "swim date not earlier than today" check
+	const added = await events.addSwim(week.weekId, { swimDate, swimTime: '18:00' }, now);
+	if (!added.ok) throw new Error('seed swim failed: ' + JSON.stringify(added));
+	const swimId = added.swimId;
+	const replaced = await events.replaceLaneConfiguration(swimId, [{ name: 'Lane A', spotCount: 1 }]);
 	if (!replaced.ok) throw new Error('seed lane failed');
-	const [l] = await db.select({ id: lane.id }).from(lane).where(eq(lane.eventId, eventId));
-	return { eventId, laneId: l.id };
+	const [l] = await db.select({ id: lane.id }).from(lane).where(eq(lane.swimId, swimId));
+	return { swimId, laneId: l.id };
 }
 
 describe.skipIf(!hasRealDb)('ClaimService.confirmClaim (real PostgreSQL)', () => {
@@ -86,9 +82,9 @@ describe.skipIf(!hasRealDb)('ClaimService.confirmClaim (real PostgreSQL)', () =>
 				async (confirmOffsetMs) => {
 					await truncateAll(sql);
 					const claimNow = new Date(Date.UTC(2025, 5, 1, 9, 0, 0));
-					const { eventId, laneId } = await seedOpenEventWithSpot(events, claimNow);
+					const { swimId, laneId } = await seedOpenSwimWithSpot(events, claimNow);
 
-					const reserved = await claims.fastClaim(eventId, laneId, identity(), claimNow);
+					const reserved = await claims.fastClaim(swimId, laneId, identity(), claimNow);
 					expect(reserved.ok).toBe(true);
 					if (!reserved.ok) return;
 
@@ -127,7 +123,7 @@ describe.skipIf(!hasRealDb)('ClaimService.confirmClaim (real PostgreSQL)', () =>
 						expect(row.confirmedAt).toBeNull();
 
 						// No ACTIVE claim remains on the lane at confirmAt.
-						const avail = await claims.availability(eventId, confirmAt);
+						const avail = await claims.availability(swimId, confirmAt);
 						expect(avail.find((l) => l.laneId === laneId)!.available).toBe(1);
 					}
 				}

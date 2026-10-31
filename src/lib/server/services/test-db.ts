@@ -61,6 +61,52 @@ export async function rebuildSchema(): Promise<postgres.Sql> {
 /** Remove all rows from every table (fast reset between property runs). */
 export async function truncateAll(sql: postgres.Sql): Promise<void> {
 	await sql.unsafe(
-		'TRUNCATE claim, spot, lane, share_link, social_event, signup_event RESTART IDENTITY CASCADE;'
+		'TRUNCATE claim, spot, lane, swim, share_link, social_event, signup_event RESTART IDENTITY CASCADE;'
 	);
+}
+
+/**
+ * Seed a week with one swim and its default lanes, returning the ids a test
+ * needs. The week's release time defaults to one minute in the past relative to
+ * `now` so the swim is OPEN for claiming; pass `releaseTime` to override (e.g.
+ * a future time to test the release gate). The swim date defaults to ~1 year
+ * ahead so it is always in the future.
+ *
+ * Returns `{ weekId, swimId, laneId }` where `laneId` is the first default lane
+ * ('High'). Callers that need all three lanes can select them by `lane.swimId`.
+ */
+export async function seedWeekSwim(options?: {
+	now?: Date;
+	releaseTime?: Date;
+	swimDate?: string;
+	swimTime?: string;
+}): Promise<{ weekId: string; swimId: string; laneId: string }> {
+	// Imported lazily so this module stays usable in the no-DB skip path.
+	const { EventService } = await import('./event-service');
+	const { db } = await import('../db');
+	const { lane } = await import('../db/schema');
+	const { eq, asc } = await import('drizzle-orm');
+
+	const now = options?.now ?? new Date();
+	const swimDate =
+		options?.swimDate ?? new Date(now.getTime() + 365 * 86_400_000).toISOString().slice(0, 10);
+	const swimTime = options?.swimTime ?? '18:00';
+	const releaseTime = options?.releaseTime ?? new Date(now.getTime() - 60_000);
+
+	const events = new EventService();
+	const week = await events.createWeek({ releaseTime });
+	if (!week.ok) throw new Error('seed week failed: ' + JSON.stringify(week));
+
+	const added = await events.addSwim(week.weekId, { swimDate, swimTime }, now);
+	if (!added.ok) throw new Error('seed swim failed: ' + JSON.stringify(added));
+
+	const lanes = await db
+		.select({ id: lane.id, name: lane.name })
+		.from(lane)
+		.where(eq(lane.swimId, added.swimId))
+		.orderBy(asc(lane.name));
+
+	const high = lanes.find((l) => l.name === 'High') ?? lanes[0];
+
+	return { weekId: week.weekId, swimId: added.swimId, laneId: high.id };
 }

@@ -1,10 +1,10 @@
 <!--
-	Create a signup event (Task 13, Req 1). Mobile-first single column (Req 9);
-	colours/fonts from theme tokens only (Req 10.3) — no hex/font literals.
+	Create a WEEK (Task 4, Req 1). Mobile-first single column (Req 9); colours/
+	fonts from theme tokens only (Req 10.3) — no hex/font literals.
 
-	The form posts swim date, swim time, and a release date + time. On validation
-	failure the action returns `fieldErrors` (per field) and `values` (to repopulate
-	the inputs); progressive enhancement keeps the inputs filled without a reload.
+	A week carries only the single release time that opens every swim in it at
+	once. After creating the week the admin is taken to its management page to add
+	swims (each day/session), so this form asks only for the release date + time.
 -->
 <script lang="ts">
 	import { enhance } from '$app/forms';
@@ -17,52 +17,26 @@
 </script>
 
 <svelte:head>
-	<title>New event — Admin</title>
+	<title>New week — Admin</title>
 </svelte:head>
 
 <main class="app-container">
 	<header class="admin-header">
-		<h1>New sign-up event</h1>
-		<p class="tagline">Set the swim date, time, and when sign-ups open.</p>
+		<h1>New sign-up week</h1>
+		<p class="tagline">Set when sign-ups open. You’ll add the week’s swims next.</p>
 	</header>
 
 	<nav class="admin-actions" aria-label="Admin shortcuts">
-		<a class="control control-secondary" href="/admin">Back to events</a>
+		<a class="control control-secondary" href="/admin">Back to weeks</a>
 	</nav>
 
 	<form method="POST" use:enhance class="form">
-		<div class="field">
-			<label for="swimDate">Swim date</label>
-			<input
-				id="swimDate"
-				name="swimDate"
-				type="date"
-				required
-				value={values?.swimDate ?? ''}
-				aria-invalid={fieldErrors.swimDate ? 'true' : undefined}
-			/>
-			{#if fieldErrors.swimDate}
-				<p class="field-error">{fieldErrors.swimDate}</p>
-			{/if}
-		</div>
-
-		<div class="field">
-			<label for="swimTime">Swim time</label>
-			<input
-				id="swimTime"
-				name="swimTime"
-				type="time"
-				required
-				value={values?.swimTime ?? ''}
-				aria-invalid={fieldErrors.swimTime ? 'true' : undefined}
-			/>
-			{#if fieldErrors.swimTime}
-				<p class="field-error">{fieldErrors.swimTime}</p>
-			{/if}
-		</div>
-
 		<fieldset class="field">
 			<legend>Sign-ups release</legend>
+			<p class="field-hint">
+				The whole week opens for claiming at this moment. Every swim you add must be
+				at or after this time.
+			</p>
 			<div class="field-row">
 				<div class="sub-field">
 					<label for="releaseDate">Release date</label>
@@ -92,7 +66,7 @@
 			{/if}
 		</fieldset>
 
-		<button class="control" type="submit">Create event</button>
+		<button class="control" type="submit">Create week</button>
 	</form>
 </main>
 
@@ -151,6 +125,13 @@
 		font-weight: 600;
 		color: var(--color-text);
 		padding: 0;
+	}
+
+	.field-hint {
+		margin: 0;
+		font-size: 0.9rem;
+		color: var(--color-text);
+		opacity: 0.75;
 	}
 
 	.field-row {

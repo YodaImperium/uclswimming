@@ -37,27 +37,24 @@ async function seedOpenEvent(
 	events: EventService,
 	spotCount: number,
 	releaseTime: Date
-): Promise<{ eventId: string; laneId: string }> {
+): Promise<{ swimId: string; laneId: string }> {
 	// Build an event with a swim comfortably in the future and the given release
 	// time (on/before the swim datetime). Default lanes are replaced with one
 	// custom lane so each property controls the exact spot count.
 	const swim = new Date(Date.now() + 365 * 86_400_000);
 	const swimDate = swim.toISOString().slice(0, 10);
-	const created = await events.createEvent({
-		swimDate,
-		swimTime: '18:00',
-		releaseTime
-	});
-	if (!created.ok) throw new Error('seed event failed: ' + JSON.stringify(created));
-	const eventId = created.eventId;
+	const week = await events.createWeek({ releaseTime });
+	if (!week.ok) throw new Error('seed week failed: ' + JSON.stringify(week));
 
-	const replaced = await events.replaceLaneConfiguration(eventId, [
-		{ name: 'Lane A', spotCount }
-	]);
+	const added = await events.addSwim(week.weekId, { swimDate, swimTime: '18:00' });
+	if (!added.ok) throw new Error('seed swim failed: ' + JSON.stringify(added));
+	const swimId = added.swimId;
+
+	const replaced = await events.replaceLaneConfiguration(swimId, [{ name: 'Lane A', spotCount }]);
 	if (!replaced.ok) throw new Error('seed lane failed: ' + JSON.stringify(replaced));
 
-	const [l] = await db.select({ id: lane.id }).from(lane).where(eq(lane.eventId, eventId));
-	return { eventId, laneId: l.id };
+	const [l] = await db.select({ id: lane.id }).from(lane).where(eq(lane.swimId, swimId));
+	return { swimId, laneId: l.id };
 }
 
 describe.skipIf(!hasRealDb)('ClaimService.fastClaim (real PostgreSQL)', () => {
@@ -82,13 +79,13 @@ describe.skipIf(!hasRealDb)('ClaimService.fastClaim (real PostgreSQL)', () => {
 				await truncateAll(sql);
 				const now = new Date();
 				const release = new Date(now.getTime() - 60_000); // already open
-				const { eventId, laneId } = await seedOpenEvent(events, spotCount, release);
+				const { swimId, laneId } = await seedOpenEvent(events, spotCount, release);
 
-				const before = await claims.availability(eventId, now);
+				const before = await claims.availability(swimId, now);
 				const beforeAvail = before.find((l) => l.laneId === laneId)!.available;
 				expect(beforeAvail).toBe(spotCount);
 
-				const res = await claims.fastClaim(eventId, laneId, identity(), now);
+				const res = await claims.fastClaim(swimId, laneId, identity(), now);
 				expect(res.ok).toBe(true);
 				if (!res.ok) return;
 
@@ -99,7 +96,7 @@ describe.skipIf(!hasRealDb)('ClaimService.fastClaim (real PostgreSQL)', () => {
 				expect(rows).toHaveLength(1);
 				expect(rows[0].status).toBe('reserved');
 
-				const after = await claims.availability(eventId, now);
+				const after = await claims.availability(swimId, now);
 				const afterAvail = after.find((l) => l.laneId === laneId)!.available;
 				expect(afterAvail).toBe(beforeAvail - 1);
 			}),
@@ -115,18 +112,18 @@ describe.skipIf(!hasRealDb)('ClaimService.fastClaim (real PostgreSQL)', () => {
 				await truncateAll(sql);
 				const now = new Date();
 				const release = new Date(now.getTime() - 60_000);
-				const { eventId, laneId } = await seedOpenEvent(events, spotCount, release);
+				const { swimId, laneId } = await seedOpenEvent(events, spotCount, release);
 
 				// Fill every spot.
 				for (let i = 0; i < spotCount; i++) {
-					const r = await claims.fastClaim(eventId, laneId, identity(), now);
+					const r = await claims.fastClaim(swimId, laneId, identity(), now);
 					expect(r.ok).toBe(true);
 				}
 
 				const claimsBefore = await db.select({ id: claim.id }).from(claim);
 				expect(claimsBefore).toHaveLength(spotCount);
 
-				const res = await claims.fastClaim(eventId, laneId, identity(), now);
+				const res = await claims.fastClaim(swimId, laneId, identity(), now);
 				expect(res.ok).toBe(false);
 				if (res.ok) return;
 				expect(res.error).toBe('lane_full');
@@ -148,9 +145,9 @@ describe.skipIf(!hasRealDb)('ClaimService.fastClaim (real PostgreSQL)', () => {
 				// Use a deterministic "now" so reserved_at and expires_at are exact.
 				const now = new Date(Date.UTC(2025, 0, 1, 12, 0, 0) + offsetMs);
 				const release = new Date(now.getTime() - 60_000);
-				const { eventId, laneId } = await seedOpenEvent(events, 3, release);
+				const { swimId, laneId } = await seedOpenEvent(events, 3, release);
 
-				const res = await claims.fastClaim(eventId, laneId, identity(), now);
+				const res = await claims.fastClaim(swimId, laneId, identity(), now);
 				expect(res.ok).toBe(true);
 				if (!res.ok) return;
 
@@ -177,9 +174,9 @@ describe.skipIf(!hasRealDb)('ClaimService.fastClaim (real PostgreSQL)', () => {
 				await truncateAll(sql);
 				const now = new Date();
 				const release = new Date(now.getTime() + minutesAhead * 60_000); // not yet open
-				const { eventId, laneId } = await seedOpenEvent(events, 5, release);
+				const { swimId, laneId } = await seedOpenEvent(events, 5, release);
 
-				const res = await claims.fastClaim(eventId, laneId, identity(), now);
+				const res = await claims.fastClaim(swimId, laneId, identity(), now);
 				expect(res.ok).toBe(false);
 				if (res.ok) return;
 				expect(res.error).toBe('not_open');

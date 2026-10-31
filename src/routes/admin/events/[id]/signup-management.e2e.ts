@@ -91,13 +91,20 @@ async function mintAdminSessionToken(secret: string): Promise<string> {
  * three new controls at once: the per-spot Remove, the per-claim Move, and the
  * per-lane Add. Returns the event id.
  */
-async function seedEventWithClaim(sql: postgres.Sql): Promise<string> {
+async function seedWeekWithClaim(sql: postgres.Sql): Promise<string> {
 	const swim = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
 	const swimDate = swim.toISOString().slice(0, 10);
 
-	const [event] = await sql<{ id: string }[]>`
-		insert into signup_event (swim_date, swim_time, release_time)
-		values (${swimDate}, ${'18:00:00'}, ${new Date(Date.now() - 3600_000).toISOString()})
+	const [week] = await sql<{ id: string }[]>`
+		insert into signup_event (release_time)
+		values (${new Date(Date.now() - 3600_000).toISOString()})
+		returning id
+	`;
+
+	// One swim in the week, carrying the lanes and the claim.
+	const [swimRow] = await sql<{ id: string }[]>`
+		insert into swim (event_id, swim_date, swim_time)
+		values (${week.id}, ${swimDate}, ${'18:00:00'})
 		returning id
 	`;
 
@@ -108,8 +115,8 @@ async function seedEventWithClaim(sql: postgres.Sql): Promise<string> {
 		['Low', 4]
 	] as const) {
 		const [lane] = await sql<{ id: string }[]>`
-			insert into lane (event_id, name, spot_count)
-			values (${event.id}, ${name}, ${count})
+			insert into lane (swim_id, name, spot_count)
+			values (${swimRow.id}, ${name}, ${count})
 			returning id
 		`;
 		laneIds.push(lane.id);
@@ -124,14 +131,14 @@ async function seedEventWithClaim(sql: postgres.Sql): Promise<string> {
 		select id from spot where lane_id = ${laneIds[0]} order by position limit 1
 	`;
 	await sql`
-		insert into claim (spot_id, signup_event_id, status, member_id, member_display, confirmed_at, admin_added)
+		insert into claim (spot_id, swim_id, status, member_id, member_display, confirmed_at, admin_added)
 		values (
-			${firstSpot.id}, ${event.id}, ${'confirmed'}, ${`admin:${randomUUID()}`},
+			${firstSpot.id}, ${swimRow.id}, ${'confirmed'}, ${`admin:${randomUUID()}`},
 			${'Alex Occupant'}, ${new Date().toISOString()}, ${true}
 		)
 	`;
 
-	return event.id;
+	return week.id;
 }
 
 test.describe('admin signup-management controls — mobile viewport (Admin Req 2.1, 3.1, 4.1)', () => {
@@ -146,7 +153,7 @@ test.describe('admin signup-management controls — mobile viewport (Admin Req 2
 
 	test.beforeAll(async () => {
 		sql = postgres(DATABASE_URL as string, { max: 2, onnotice: () => {} });
-		eventId = await seedEventWithClaim(sql);
+		eventId = await seedWeekWithClaim(sql);
 		token = await mintAdminSessionToken(SESSION_SECRET as string);
 	});
 

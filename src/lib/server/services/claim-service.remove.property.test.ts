@@ -37,25 +37,24 @@ function identity(): ClaimIdentity {
  * Create an OPEN event (release time already in the past) with a single custom
  * lane of `spotCount` spots. Returns the event and lane ids.
  */
-async function seedOpenEvent(
+async function seedOpenSwim(
 	events: EventService,
 	spotCount: number,
 	now: Date
-): Promise<{ eventId: string; laneId: string }> {
+): Promise<{ swimId: string; laneId: string }> {
 	const swim = new Date(now.getTime() + 365 * 86_400_000);
 	const swimDate = swim.toISOString().slice(0, 10);
-	const created = await events.createEvent(
-		{ swimDate, swimTime: '18:00', releaseTime: new Date(now.getTime() - 60_000) },
-		now
-	);
-	if (!created.ok) throw new Error('seed event failed: ' + JSON.stringify(created));
-	const eventId = created.eventId;
+	const week = await events.createWeek({ releaseTime: new Date(now.getTime() - 60_000) });
+	if (!week.ok) throw new Error("seed week failed: " + JSON.stringify(week));
+	const added = await events.addSwim(week.weekId, { swimDate, swimTime: '18:00' }, now);
+	if (!added.ok) throw new Error("seed swim failed: " + JSON.stringify(added));
+	const swimId = added.swimId;
 
-	const replaced = await events.replaceLaneConfiguration(eventId, [{ name: 'Lane A', spotCount }]);
+	const replaced = await events.replaceLaneConfiguration(swimId, [{ name: 'Lane A', spotCount }]);
 	if (!replaced.ok) throw new Error('seed lane failed: ' + JSON.stringify(replaced));
 
-	const [l] = await db.select({ id: lane.id }).from(lane).where(eq(lane.eventId, eventId));
-	return { eventId, laneId: l.id };
+	const [l] = await db.select({ id: lane.id }).from(lane).where(eq(lane.swimId, swimId));
+	return { swimId, laneId: l.id };
 }
 
 describe.skipIf(!hasRealDb)('ClaimService.removeClaim properties (real PostgreSQL)', () => {
@@ -84,11 +83,11 @@ describe.skipIf(!hasRealDb)('ClaimService.removeClaim properties (real PostgreSQ
 	}
 
 	/** Count ACTIVE claims for a member in an event under the lazy-expiry rule. */
-	async function activeForMember(eventId: string, memberId: string, now: Date): Promise<number> {
+	async function activeForMember(swimId: string, memberId: string, now: Date): Promise<number> {
 		const rows = await sql<{ n: number }[]>`
 			select count(*)::int as n
 			from claim
-			where signup_event_id = ${eventId}
+			where swim_id = ${swimId}
 			  and member_id = ${memberId}
 			  and status in ('reserved','confirmed')
 			  and not (status = 'reserved' and expires_at <= ${now.toISOString()}::timestamptz)
@@ -109,26 +108,26 @@ describe.skipIf(!hasRealDb)('ClaimService.removeClaim properties (real PostgreSQ
 				async (spotCount, fillRequested) => {
 					await truncateAll(sql);
 					const now = new Date();
-					const { eventId, laneId } = await seedOpenEvent(events, spotCount, now);
+					const { swimId, laneId } = await seedOpenSwim(events, spotCount, now);
 
 					// Fill some spots with active claims, remembering each claim + spot.
 					const fill = Math.min(fillRequested, spotCount);
 					const placed: { claimId: string; spotId: string }[] = [];
 					for (let i = 0; i < fill; i++) {
-						const r = await claims.fastClaim(eventId, laneId, identity(), now);
+						const r = await claims.fastClaim(swimId, laneId, identity(), now);
 						expect(r.ok).toBe(true);
 						if (!r.ok) return;
 						placed.push({ claimId: r.claimId, spotId: r.spotId });
 					}
 
-					const availBefore = (await claims.availability(eventId, now)).find(
+					const availBefore = (await claims.availability(swimId, now)).find(
 						(l) => l.laneId === laneId
 					)!.available;
 					expect(availBefore).toBe(spotCount - fill);
 
 					// Remove one active claim (any of the active ones).
 					const target = placed[fill - 1];
-					const removed = await claims.removeClaim(eventId, target.claimId);
+					const removed = await claims.removeClaim(swimId, target.claimId);
 					expect(removed.ok).toBe(true);
 					if (!removed.ok) return;
 					// The success result points at the freed claim and its spot.
@@ -146,7 +145,7 @@ describe.skipIf(!hasRealDb)('ClaimService.removeClaim properties (real PostgreSQ
 					expect(await activeOnSpot(target.spotId, now)).toBe(0);
 
 					// The lane's available count rose by exactly one (Req 2.2).
-					const availAfter = (await claims.availability(eventId, now)).find(
+					const availAfter = (await claims.availability(swimId, now)).find(
 						(l) => l.laneId === laneId
 					)!.available;
 					expect(availAfter).toBe(availBefore + 1);
@@ -171,34 +170,34 @@ describe.skipIf(!hasRealDb)('ClaimService.removeClaim properties (real PostgreSQ
 				async (spotCount) => {
 					await truncateAll(sql);
 					const now = new Date();
-					const { eventId, laneId } = await seedOpenEvent(events, spotCount, now);
+					const { swimId, laneId } = await seedOpenSwim(events, spotCount, now);
 
 					// One member holds an active claim in this event.
 					const member = identity();
-					const first = await claims.fastClaim(eventId, laneId, member, now);
+					const first = await claims.fastClaim(swimId, laneId, member, now);
 					expect(first.ok).toBe(true);
 					if (!first.ok) return;
 
 					// Baseline: a second claim for the SAME member while the first is
 					// active is rejected by the one-per-member rule.
-					const blocked = await claims.fastClaim(eventId, laneId, member, now);
+					const blocked = await claims.fastClaim(swimId, laneId, member, now);
 					expect(blocked.ok).toBe(false);
 					if (blocked.ok) return;
 					expect(blocked.error).toBe('already_claimed');
 
 					// Remove the member's active claim.
-					const removed = await claims.removeClaim(eventId, first.claimId);
+					const removed = await claims.removeClaim(swimId, first.claimId);
 					expect(removed.ok).toBe(true);
 
 					// Now the SAME member may claim again in the SAME event: the request
 					// is NOT rejected by the one-per-member rule (Req 2.3).
-					const second = await claims.fastClaim(eventId, laneId, member, now);
+					const second = await claims.fastClaim(swimId, laneId, member, now);
 					expect(second.ok).toBe(true);
 					if (!second.ok) return;
 
 					// The member holds exactly one active claim again, and it is the new
 					// claim (not the removed one).
-					expect(await activeForMember(eventId, member.memberId, now)).toBe(1);
+					expect(await activeForMember(swimId, member.memberId, now)).toBe(1);
 					expect(second.claimId).not.toBe(first.claimId);
 				}
 			),
