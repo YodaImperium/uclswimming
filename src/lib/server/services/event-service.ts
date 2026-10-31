@@ -46,6 +46,16 @@ export interface LaneAvailability {
 	available: number;
 }
 
+/** A member who has signed up for a lane (public attendee-list view). */
+export interface LaneOccupant {
+	display: string;
+	adminAdded: boolean;
+}
+
+export interface LaneWithOccupants extends LaneAvailability {
+	occupants: LaneOccupant[];
+}
+
 export type ResolveShareLinkResult =
 	| {
 			ok: true;
@@ -466,6 +476,42 @@ export class EventService {
 		const event = rows[0];
 		const lanes = await this.laneAvailability(event.id, now);
 		return { ok: true, event, lanes };
+	}
+
+	/**
+	 * Public attendee-list view: per lane, the display names of members with an
+	 * active claim (confirmed, or reserved and not yet expired). Used by the
+	 * share-link claim page to show who has already signed up for each lane.
+	 */
+	async laneOccupants(eventId: string, now: Date = new Date()): Promise<LaneWithOccupants[]> {
+		const lanes = await this.laneAvailability(eventId, now);
+		if (lanes.length === 0) return [];
+
+		const laneIds = lanes.map((l) => l.laneId);
+
+		// Active claims per lane, joined through spot.
+		const claimRows = await this.db
+			.select({
+				laneId: spot.laneId,
+				display: claim.memberDisplay,
+				adminAdded: claim.adminAdded
+			})
+			.from(spot)
+			.innerJoin(claim, and(eq(claim.spotId, spot.id), activeClaimCondition(now)))
+			.where(inArray(spot.laneId, laneIds))
+			.orderBy(asc(claim.reservedAt));
+
+		const byLane = new Map<string, LaneOccupant[]>();
+		for (const row of claimRows) {
+			const list = byLane.get(row.laneId) ?? [];
+			list.push({ display: row.display, adminAdded: row.adminAdded ?? false });
+			byLane.set(row.laneId, list);
+		}
+
+		return lanes.map((l) => ({
+			...l,
+			occupants: byLane.get(l.laneId) ?? []
+		}));
 	}
 
 	/**

@@ -34,6 +34,43 @@
 	--color-water-1: rgba(0, 151, 178, 0.08);
 	--color-water-2: rgba(42, 111, 151, 0.07);
 
+	/*
+	 * Mistral-style header tokens. Inspired by the mistral.ai top navigation:
+	 * a sticky white bar (~64px) with the signature sunset-stripe gradient as
+	 * its bottom edge, a pixel-block logo in sunset hues, and a dark ink CTA
+	 * button. Used by the app header in +layout.svelte (Req 10.3 — no
+	 * hardcoded hex in components).
+	 */
+	--color-header-bg: #ffffff; /* canvas white */
+	--color-header-border: #ededed; /* hairline-soft */
+	--color-ink: #1f1f1f; /* Mistral Black — CTA button + brand text */
+	--color-ink-hover: #3d3d3d; /* ink-tint, hover state */
+	--color-nav-text: #4a4a4a; /* slate, nav links */
+	--color-nav-text-hover: #1f1f1f; /* ink on hover */
+	--color-header-cta-text: #ffffff; /* on-dark, text on ink button */
+
+	/*
+	 * Mistral sunset palette — the signature gradient stripe that closes every
+	 * mistral.ai page. Used for the header's bottom border stripe and the
+	 * pixel-block logo mark. Order runs red → orange → yellow → cream.
+	 */
+	--color-mistral-primary: #fa520f; /* saturated orange — primary CTA */
+	--color-mistral-primary-deep: #cc3a05; /* deep orange — pressed state */
+	--color-mistral-flame: #fb6424; /* flame */
+	--color-mistral-block-7: #ff8105; /* block orange */
+	--color-mistral-sunshine-700: #ffa110; /* amber */
+	--color-mistral-sunshine-500: #ffb83e; /* gold */
+	--color-mistral-yellow: #ffd900; /* saturated yellow */
+	--color-mistral-cream: #fff8e0; /* cream surface */
+	--color-mistral-cream-light: #fffaeb; /* warm ivory */
+	/* Pixel logo block colors (sunset gradient left-to-right) */
+	--color-pixel-1: #ffd900;
+	--color-pixel-2: #ffe295;
+	--color-pixel-3: #ffa110;
+	--color-pixel-4: #ff8105;
+	--color-pixel-5: #fb6424;
+	--color-pixel-6: #fa520f;
+
 	--font-base: 'Inter', system-ui, sans-serif;
 }
 

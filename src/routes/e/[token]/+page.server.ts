@@ -45,7 +45,13 @@ import type { Actions, PageServerLoad } from './$types';
 interface ClaimPageData {
 	token: string;
 	event: { id: string; swimDate: string; swimTime: string; releaseTime: Date };
-	lanes: { laneId: string; name: string; spotCount: number; available: number }[];
+	lanes: {
+		laneId: string;
+		name: string;
+		spotCount: number;
+		available: number;
+		occupants: { display: string; adminAdded: boolean }[];
+	}[];
 	/**
 	 * Req 12.1: when a valid session is present, the page shows the member as
 	 * already signed in and offers to claim directly. Only the display name is
@@ -55,12 +61,17 @@ interface ClaimPageData {
 }
 
 export const load: PageServerLoad = async ({ params, cookies }): Promise<ClaimPageData> => {
-	const result = await new EventService().resolveShareLink(params.token);
+	const eventService = new EventService();
+	const result = await eventService.resolveShareLink(params.token);
 
 	if (!result.ok) {
 		// Req 3.4: unknown token -> not-found page (rendered by +error.svelte).
 		throw error(404, 'This sign-up link could not be found.');
 	}
+
+	// Fetch the public attendee list per lane so the page can show who has
+	// already signed up.
+	const lanes = await eventService.laneOccupants(result.event.id);
 
 	// Req 12.1: detect a logged-in member through the auth module (never by
 	// reading the cookie directly). Expose only the display name to the page.
@@ -69,7 +80,7 @@ export const load: PageServerLoad = async ({ params, cookies }): Promise<ClaimPa
 	return {
 		token: params.token,
 		event: result.event,
-		lanes: result.lanes,
+		lanes,
 		signedIn: session ? { displayName: session.displayName } : null
 	};
 };
