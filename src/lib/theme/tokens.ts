@@ -37,10 +37,6 @@ export interface Theme {
 	colorDanger: string;
 	/** Faint grid-line tint for the page-background grid overlay. */
 	colorGridLine: string;
-	/** Water shimmer tint (primary) for the decorative water overlay. */
-	colorWater1: string;
-	/** Water shimmer tint (secondary) for the decorative water overlay. */
-	colorWater2: string;
 	/** Header background (Mistral-style canvas white). */
 	colorHeaderBg: string;
 	/** Header bottom border (hairline-soft). */
@@ -92,8 +88,6 @@ export const theme: Theme = {
 	colorAccentAlt: '#2a6f97', // secondary blue
 	colorDanger: '#c1452b', // coral / danger
 	colorGridLine: 'rgba(0, 151, 178, 0.06)', // faint accent grid lines
-	colorWater1: 'rgba(0, 151, 178, 0.08)', // water shimmer (teal)
-	colorWater2: 'rgba(42, 111, 151, 0.07)', // water shimmer (blue)
 	colorHeaderBg: '#ffffff', // Mistral-style header canvas white
 	colorHeaderBorder: '#ededed', // hairline-soft bottom border
 	colorInk: '#1f1f1f', // near-black ink (CTA button, brand)

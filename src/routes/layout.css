@@ -28,11 +28,6 @@
 	/* Faint grid-line tint for the page-background grid overlay. A low-alpha
 	 * form of the teal accent so the grid stays theme-driven (Req 10.1/10.3). */
 	--color-grid-line: rgba(0, 151, 178, 0.06);
-	/* Water shimmer tints for the decorative .water-overlay layer. Low-alpha
-	 * forms of the teal/blue accents so the effect stays theme-driven
-	 * (Req 10.1/10.3). Two hues give the caustic layers subtle depth. */
-	--color-water-1: rgba(0, 151, 178, 0.08);
-	--color-water-2: rgba(42, 111, 151, 0.07);
 
 	/*
 	 * Mistral-style header tokens. Inspired by the mistral.ai top navigation:
@@ -182,92 +177,9 @@ video {
 	height: auto;
 }
 
-/*
- * Decorative "water" shimmer overlay (mounted once in +layout.svelte as
- * <div class="water-overlay">). A fixed, full-viewport, NON-INTERACTIVE layer
- * that sits above the page-background grid but below all app content, giving a
- * gentle rippling-water feel without affecting layout or input.
- *
- *  - pointer-events: none  -> never intercepts clicks/taps/focus (Req 9.x UX).
- *  - z-index: 0 with content implicitly above; the overlay only paints over the
- *    body background, not over .app-container content (which establishes its own
- *    stacking as normal flow painted after this fixed element).
- *  - Colours come from theme tokens only (Req 10.3) — no hardcoded hex.
- *  - Two layered radial gradients drift in opposite directions to suggest moving
- *    caustics; the motion is disabled under prefers-reduced-motion.
- */
-.water-overlay {
-	position: fixed;
-	inset: 0;
-	z-index: 0;
-	pointer-events: none;
-	overflow: hidden;
-	/* Two soft caustic blobs built from the water tint tokens. */
-	background-image:
-		radial-gradient(60% 45% at 25% 30%, var(--color-water-1) 0%, transparent 60%),
-		radial-gradient(55% 50% at 75% 70%, var(--color-water-2) 0%, transparent 60%);
-	background-repeat: no-repeat;
-	background-size: 160% 160%, 150% 150%;
-	animation: water-drift 18s ease-in-out infinite alternate;
-}
-
-/*
- * A second shimmering sheen via ::before: a wide, very faint diagonal highlight
- * that slides across, like light rippling on a pool surface. Kept subtle so the
- * UI underneath stays fully legible.
- */
-.water-overlay::before {
-	content: '';
-	position: absolute;
-	inset: -25%;
-	background-image: linear-gradient(
-		115deg,
-		transparent 40%,
-		var(--color-water-1) 50%,
-		transparent 60%
-	);
-	background-size: 200% 200%;
-	animation: water-sheen 14s linear infinite;
-}
-
-/* Content sits above the overlay. The shared page container and app header
-   paint over the fixed overlay because they create their own stacking context
-   in normal flow; this makes the intent explicit and robust. */
+/* Content sits above the page-background grid. */
 .app-container,
 .app-header {
 	position: relative;
 	z-index: 1;
-}
-
-@keyframes water-drift {
-	0% {
-		background-position:
-			0% 0%,
-			100% 100%;
-	}
-	100% {
-		background-position:
-			100% 100%,
-			0% 0%;
-	}
-}
-
-@keyframes water-sheen {
-	0% {
-		background-position: 0% 0%;
-	}
-	100% {
-		background-position: 200% 200%;
-	}
-}
-
-/*
- * Respect users who prefer reduced motion: keep the subtle water tint but stop
- * all animation (no drifting/sheen).
- */
-@media (prefers-reduced-motion: reduce) {
-	.water-overlay,
-	.water-overlay::before {
-		animation: none;
-	}
 }
