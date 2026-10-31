@@ -1,9 +1,9 @@
 <!--
 	Week management page (Task 5, Req 6.5; Admin Signup Management).
 	Shows the week's release time, an "add swim" form, and a section per swim.
-	Within each swim, every lane shows its spots via SpotTile; occupied spots
-	show the claimant with remove/move controls, available spots are dashed.
-	Each swim links to its lane editor and can be removed.
+	Within each swim, lanes render as columns (1 on mobile, 2+ on wide screens);
+	each lane is a drop zone listing signed-up people as draggable rows with
+	actions on the right. Dragging a row onto another lane submits ?/moveClaim.
 
 	All admin actions (removeClaim / addManualClaim / moveClaim / addSwim /
 	removeSwim / deleteWeek) are progressive-enhancement forms via `use:enhance`.
@@ -19,7 +19,7 @@
 	import SectionTitle from '#lib/components/SectionTitle.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import FormField from '#lib/components/FormField.svelte';
-	import SpotTile from '#lib/components/SpotTile.svelte';
+	import LaneColumn from '#lib/components/LaneColumn.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -48,6 +48,33 @@
 			: ''
 	);
 
+	// --- Drag & drop move between lanes ------------------------------------
+	//
+	// On dragstart we stash the claimId in dataTransfer. On drop onto a lane
+	// column we fill the swim's hidden ?/moveClaim form and submit it (the
+	// action redirects, so the page reloads with the moved claim).
+
+	let moveForms: Record<string, HTMLFormElement> = {};
+
+	function handleDragStart(e: DragEvent, claimId: string) {
+		if (e.dataTransfer) {
+			e.dataTransfer.setData('text/plain', claimId);
+			e.dataTransfer.effectAllowed = 'move';
+		}
+	}
+
+	function handleDropClaim(swimId: string, claimId: string, targetLaneId: string) {
+		const moveForm = moveForms[swimId];
+		if (!moveForm) return;
+		const claimInput = moveForm.querySelector<HTMLInputElement>('input[name="claimId"]');
+		const laneInput = moveForm.querySelector<HTMLInputElement>('input[name="targetLaneId"]');
+		if (claimInput) claimInput.value = claimId;
+		if (laneInput) laneInput.value = targetLaneId;
+		moveForm.requestSubmit();
+	}
+
+	// --- Formatting --------------------------------------------------------
+
 	function formatDate(ymd: string): string {
 		const d = new Date(`${ymd}T00:00:00Z`);
 		if (isNaN(d.getTime())) return ymd;
@@ -73,6 +100,17 @@
 			hour: '2-digit',
 			minute: '2-digit'
 		});
+	}
+
+	/** Derive the occupant list for a lane from its spots (occupied only). */
+	function laneOccupants(lane: (typeof data.swims)[number]['lanes'][number]) {
+		return lane.spots
+			.filter((s) => s.occupantDisplay !== null && s.claimId !== null)
+			.map((s) => ({
+				claimId: s.claimId as string,
+				display: s.occupantDisplay as string,
+				adminAdded: s.adminAdded
+			}));
 	}
 </script>
 
@@ -178,58 +216,38 @@
 					</div>
 				</div>
 
+				<!-- Hidden move form: drag-and-drop between lanes fills and submits this. -->
+				<form
+					method="POST"
+					action="?/moveClaim"
+					use:enhance
+					class="hidden-move-form"
+					bind:this={moveForms[swim.swimId]}
+				>
+					<input type="hidden" name="swimId" value={swim.swimId} />
+					<input type="hidden" name="claimId" value="" />
+					<input type="hidden" name="targetLaneId" value="" />
+				</form>
+
 				{#if swim.lanes.length === 0}
 					<EmptyState message="No lanes configured. Use Edit lanes to add some." />
 				{:else}
-					<ul class="lane-list" role="list">
+					<div class="lane-grid">
 						{#each swim.lanes as lane (lane.laneId)}
-							<li>
-								<Card class="lane-card">
-									<div class="lane-head">
-										<h3 class="lane-name">{lane.name}</h3>
-										<span class="lane-count">
-											{lane.spots.filter((s) => s.occupantDisplay).length}/{lane.spotCount} taken
-										</span>
-									</div>
-
-									<ul class="spot-grid" role="list">
-										{#each lane.spots as spot (spot.spotId)}
-											<SpotTile
-												{spot}
-												swimId={swim.swimId}
-												laneName={lane.name}
-												otherLanes={swim.lanes.filter((l) => l.laneId !== lane.laneId)}
-											/>
-										{/each}
-									</ul>
-
-									<!-- Per-lane "add person" form (Req 3.1, 3.4). -->
-									<form method="POST" action="?/addManualClaim" use:enhance class="add-form">
-										<input type="hidden" name="swimId" value={swim.swimId} />
-										<input type="hidden" name="laneId" value={lane.laneId} />
-										<FormField
-											id="add-name-{lane.laneId}"
-											label="Add a person to {lane.name}"
-											error={displayNameError}
-										>
-											<div class="add-row">
-												<input
-													id="add-name-{lane.laneId}"
-													type="text"
-													name="displayName"
-													maxlength="80"
-													placeholder="Display name"
-													value={retainedName}
-													aria-invalid={displayNameError ? 'true' : undefined}
-												/>
-												<Button type="submit">Add</Button>
-											</div>
-										</FormField>
-									</form>
-								</Card>
-							</li>
+							{@const occs = laneOccupants(lane)}
+							<LaneColumn
+								{lane}
+								swimId={swim.swimId}
+								availableCount={lane.spotCount - occs.length}
+								occupants={occs}
+								retainedName={retainedName}
+								displayNameError={displayNameError}
+								onDragStart={handleDragStart}
+								onDropClaim={(claimId, targetLaneId) =>
+									handleDropClaim(swim.swimId, claimId, targetLaneId)}
+							/>
 						{/each}
-					</ul>
+					</div>
 				{/if}
 			</section>
 		{/each}
@@ -239,7 +257,7 @@
 <style>
 	.page {
 		width: 100%;
-		max-width: 48rem;
+		max-width: 56rem;
 		margin-inline: auto;
 		padding: 1.5rem 1rem 3rem;
 		display: flex;
@@ -281,7 +299,8 @@
 		flex: 1 1 8rem;
 	}
 
-	input {
+	input[type='date'],
+	input[type='time'] {
 		width: 100%;
 		min-height: 44px;
 		border: 1px solid var(--color-header-border);
@@ -335,58 +354,24 @@
 		margin: 0;
 	}
 
-	.lane-list {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 1rem;
-	}
-
-	.lane-head {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: 0.5rem;
-		flex-wrap: wrap;
-	}
-
-	.lane-name {
-		margin: 0;
-		font-size: 1.0625rem;
-		font-weight: 600;
-		color: var(--color-ink);
-	}
-
-	.lane-count {
-		font-size: 0.8125rem;
-		font-weight: 500;
-		color: var(--color-nav-text);
-	}
-
-	.spot-grid {
-		list-style: none;
-		margin: 0.75rem 0 0;
-		padding: 0;
+	/*
+	 * Lane columns: 1 column on mobile, 2 side-by-side on wider screens
+	 * (auto-fill with a ~20rem minimum so two fit at ≥ ~42rem viewport).
+	 */
+	.lane-grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
-		gap: 0.5rem;
+		grid-template-columns: 1fr;
+		gap: 0.875rem;
+		align-items: start;
 	}
 
-	.add-form {
-		margin: 0.875rem 0 0;
-		padding-top: 0.875rem;
-		border-top: 1px solid var(--color-header-border);
+	@media (min-width: 42rem) {
+		.lane-grid {
+			grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+		}
 	}
 
-	.add-row {
-		display: flex;
-		gap: 0.5rem;
-	}
-
-	.add-row input {
-		flex: 1 1 auto;
-		min-width: 0;
+	.hidden-move-form {
+		display: none;
 	}
 </style>
