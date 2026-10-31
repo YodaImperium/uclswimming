@@ -355,20 +355,15 @@
 	}
 
 	/*
-	 * Lane columns: 1 column on mobile, 2 side-by-side on wider screens
-	 * (auto-fill with a ~20rem minimum so two fit at ≥ ~42rem viewport).
+	 * Lanes stack vertically (one below another) on every screen size. The
+	 * attendee list INSIDE each lane splits into two columns on wide screens
+	 * (see LaneColumn), so a lane with many sign-ups stays compact.
 	 */
 	.lane-grid {
 		display: grid;
 		grid-template-columns: 1fr;
 		gap: 0.875rem;
 		align-items: start;
-	}
-
-	@media (min-width: 42rem) {
-		.lane-grid {
-			grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
-		}
 	}
 
 	.hidden-move-form {
