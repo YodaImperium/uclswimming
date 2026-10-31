@@ -1,14 +1,19 @@
 <!--
 	Create a WEEK (Task 4, Req 1). Mobile-first single column (Req 9); colours/
-	fonts from theme tokens only (Req 10.3) — no hex/font literals.
+	fonts from theme tokens only (Req 10.3).
 
 	A week carries only the single release time that opens every swim in it at
-	once. After creating the week the admin is taken to its management page to add
-	swims (each day/session), so this form asks only for the release date + time.
+	once. After creating the week the admin is taken to its management page to
+	add swims, so this form asks only for the release date + time.
 -->
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import type { ActionData } from './$types';
+	import PageHeader from '#lib/components/PageHeader.svelte';
+	import AdminActions from '#lib/components/AdminActions.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import Card from '#lib/components/Card.svelte';
+	import FormField from '#lib/components/FormField.svelte';
 
 	let { form }: { form: ActionData } = $props();
 
@@ -20,26 +25,24 @@
 	<title>New week — Admin</title>
 </svelte:head>
 
-<main class="app-container">
-	<header class="admin-header">
-		<h1>New sign-up week</h1>
-		<p class="tagline">Set when sign-ups open. You’ll add the week’s swims next.</p>
-	</header>
+<main class="page">
+	<PageHeader
+		title="New sign-up week"
+		subtitle="Set when sign-ups open. You'll add the week's swims next."
+	/>
 
-	<nav class="admin-actions" aria-label="Admin shortcuts">
-		<a class="control control-secondary" href="/admin">Back to weeks</a>
-	</nav>
+	<AdminActions label="Admin shortcuts">
+		<Button variant="ghost" href="/admin">Back to weeks</Button>
+	</AdminActions>
 
-	<form method="POST" use:enhance class="form">
-		<fieldset class="field">
-			<legend>Sign-ups release</legend>
+	<Card>
+		<form method="POST" use:enhance class="form">
 			<p class="field-hint">
-				The whole week opens for claiming at this moment. Every swim you add must be
-				at or after this time.
+				The whole week opens for claiming at this moment. Every swim you add must be at or
+				after this time.
 			</p>
 			<div class="field-row">
-				<div class="sub-field">
-					<label for="releaseDate">Release date</label>
+				<FormField id="releaseDate" label="Release date" error={fieldErrors.releaseTime}>
 					<input
 						id="releaseDate"
 						name="releaseDate"
@@ -48,9 +51,8 @@
 						value={values?.releaseDate ?? ''}
 						aria-invalid={fieldErrors.releaseTime ? 'true' : undefined}
 					/>
-				</div>
-				<div class="sub-field">
-					<label for="releaseTime">Release time</label>
+				</FormField>
+				<FormField id="releaseTime" label="Release time" error={fieldErrors.releaseTime}>
 					<input
 						id="releaseTime"
 						name="releaseTime"
@@ -59,94 +61,60 @@
 						value={values?.releaseTime ?? ''}
 						aria-invalid={fieldErrors.releaseTime ? 'true' : undefined}
 					/>
-				</div>
+				</FormField>
 			</div>
-			{#if fieldErrors.releaseTime}
-				<p class="field-error">{fieldErrors.releaseTime}</p>
-			{/if}
-		</fieldset>
-
-		<button class="control" type="submit">Create week</button>
-	</form>
+			<Button type="submit">Create week</Button>
+		</form>
+	</Card>
 </main>
 
 <style>
-	.admin-header {
-		padding-block: 0.5rem 0.25rem;
-	}
-
-	.admin-header h1 {
-		margin: 0;
-		font-size: 1.75rem;
-		line-height: 1.15;
-		color: var(--color-accent-alt);
-	}
-
-	.tagline {
-		margin: 0.25rem 0 0;
-		color: var(--color-text);
-		opacity: 0.8;
-	}
-
-	.admin-actions {
+	.page {
+		width: 100%;
+		max-width: 40rem;
+		margin-inline: auto;
+		padding: 1.5rem 1rem 3rem;
 		display: flex;
-		flex-wrap: wrap;
-		gap: 0.75rem;
-	}
-
-	.control-secondary {
-		background-color: var(--color-accent-alt);
+		flex-direction: column;
+		gap: 1.5rem;
 	}
 
 	.form {
 		display: flex;
 		flex-direction: column;
 		gap: 1rem;
-		background-color: var(--color-surface);
-		border-radius: 0.5rem;
-		padding: 1rem;
-		box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
-	}
-
-	.field,
-	.sub-field {
-		display: flex;
-		flex-direction: column;
-		gap: 0.35rem;
-		border: none;
-		margin: 0;
-		padding: 0;
-		min-width: 0;
-	}
-
-	.field legend,
-	.field label,
-	.sub-field label {
-		font-weight: 600;
-		color: var(--color-text);
-		padding: 0;
 	}
 
 	.field-hint {
 		margin: 0;
-		font-size: 0.9rem;
-		color: var(--color-text);
-		opacity: 0.75;
+		font-size: 0.875rem;
+		color: var(--color-nav-text);
 	}
 
 	.field-row {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.75rem;
+		gap: 0.875rem;
 	}
 
-	.field-row .sub-field {
+	.field-row > :global(.form-field) {
 		flex: 1 1 10rem;
 	}
 
-	.field-error {
-		margin: 0;
-		color: var(--color-danger);
-		font-size: 0.9rem;
+	input {
+		width: 100%;
+		min-height: 44px;
+		border: 1px solid var(--color-header-border);
+		border-radius: 0;
+		padding-inline: 0.75rem;
+		background-color: var(--color-surface);
+		color: var(--color-text);
+		font-family: inherit;
+		font-size: 0.9375rem;
+	}
+
+	input:focus-visible {
+		outline: 2px solid var(--color-ink);
+		outline-offset: 1px;
 	}
 </style>
