@@ -105,6 +105,17 @@
 	const totalSpots = $derived(
 		data.swims.reduce((sum, s) => sum + s.lanes.reduce((ls, l) => ls + l.spotCount, 0), 0)
 	);
+
+	/**
+	 * Swim days always displayed chronologically (earliest first), regardless of
+	 * the order the load returned them in. Compares the combined date+time
+	 * (YYYY-MM-DD + HH:MM:SS sorts lexicographically = chronologically).
+	 */
+	const sortedSwims = $derived(
+		[...data.swims].sort((a, b) =>
+			`${a.swimDate}T${a.swimTime}`.localeCompare(`${b.swimDate}T${b.swimTime}`)
+		)
+	);
 </script>
 
 <svelte:head>
@@ -161,11 +172,11 @@
 		<p class="banner banner-error" role="alert">{form.message}</p>
 	{/if}
 
-	<!-- The week, one row per swim -->
-	{#if data.swims.length === 0}
+	<!-- The week, one row per swim (chronological) -->
+	{#if sortedSwims.length === 0}
 		<p class="empty-state">No swims have been scheduled for this week yet.</p>
 	{:else}
-		{#each data.swims as swim (swim.swimId)}
+		{#each sortedSwims as swim (swim.swimId)}
 			<section class="swim-row" aria-labelledby={`swim-${swim.swimId}`}>
 				<div class="swim-header">
 					<div class="date-block" aria-hidden="true">

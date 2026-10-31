@@ -62,6 +62,28 @@
 	function swimSummary(swims: { swimId: string }[]): string {
 		return `${swims.length} ${swims.length === 1 ? 'swim' : 'swims'} this week`;
 	}
+
+	/**
+	 * A week's swim days, always chronological (earliest first) for display,
+	 * regardless of the order they arrived in. YYYY-MM-DD + HH:MM:SS sorts
+	 * lexicographically = chronologically.
+	 */
+	function sortedSwims<T extends { swimDate: string; swimTime: string }>(swims: T[]): T[] {
+		return [...swims].sort((a, b) =>
+			`${a.swimDate}T${a.swimTime}`.localeCompare(`${b.swimDate}T${b.swimTime}`)
+		);
+	}
+
+	/**
+	 * Week cards always displayed chronologically by their earliest swim day,
+	 * regardless of the order the load returned them in.
+	 */
+	const sortedWeeks = $derived(
+		[...data.upcomingWeeks].sort((a, b) =>
+			a.firstSwimDate.localeCompare(b.firstSwimDate) ||
+			a.swims[0].swimTime.localeCompare(b.swims[0].swimTime)
+		)
+	);
 </script>
 
 <svelte:head>
@@ -82,7 +104,7 @@
 			<p class="empty-state">{data.noUpcomingSwimsMessage}</p>
 		{:else}
 			<ul class="card-list" role="list">
-				{#each data.upcomingWeeks as week (week.weekId)}
+				{#each sortedWeeks as week (week.weekId)}
 					<li>
 						{#if week.signupStatus === 'open' && week.shareToken}
 							<!--
@@ -99,7 +121,7 @@
 								</div>
 
 								<ul class="swim-lines" role="list">
-									{#each week.swims as swim (swim.swimId)}
+									{#each sortedSwims(week.swims) as swim (swim.swimId)}
 										<li class="swim-line">
 											{formatDate(swim.swimDate)} · {formatTime(swim.swimTime)}
 										</li>
@@ -116,7 +138,7 @@
 								</div>
 
 								<ul class="swim-lines" role="list">
-									{#each week.swims as swim (swim.swimId)}
+									{#each sortedSwims(week.swims) as swim (swim.swimId)}
 										<li class="swim-line">
 											{formatDate(swim.swimDate)} · {formatTime(swim.swimTime)}
 										</li>
