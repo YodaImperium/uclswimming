@@ -9,6 +9,7 @@
 
 	let {
 		lane,
+		swimId = null as string | null,
 		disabled = false,
 		errorMessage = null as string | null,
 		onsubmit
@@ -20,6 +21,8 @@
 			available: number;
 			occupants: { display: string; adminAdded: boolean }[];
 		};
+		/** The swim this lane belongs to; posted so the server targets the right swim. */
+		swimId?: string | null;
 		disabled?: boolean;
 		errorMessage?: string | null;
 		onsubmit?: (laneId: string) => void;
@@ -70,6 +73,9 @@
 		}}
 	>
 		<input type="hidden" name="laneId" value={lane.laneId} />
+		{#if swimId}
+			<input type="hidden" name="swimId" value={swimId} />
+		{/if}
 		<button class="claim-btn" type="submit" disabled={full || disabled}>
 			{full ? 'Lane full' : 'Sign up for this lane'}
 		</button>

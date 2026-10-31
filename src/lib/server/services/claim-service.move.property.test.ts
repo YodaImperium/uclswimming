@@ -38,22 +38,21 @@ function identity(): ClaimIdentity {
  * lanes — "Source" and "Target" — of the given spot counts. Returns the event
  * and both lane ids.
  */
-async function seedOpenEventTwoLanes(
+async function seedOpenSwimTwoLanes(
 	events: EventService,
 	sourceSpots: number,
 	targetSpots: number,
 	now: Date
-): Promise<{ eventId: string; sourceLaneId: string; targetLaneId: string }> {
+): Promise<{ swimId: string; sourceLaneId: string; targetLaneId: string }> {
 	const swim = new Date(now.getTime() + 365 * 86_400_000);
 	const swimDate = swim.toISOString().slice(0, 10);
-	const created = await events.createEvent(
-		{ swimDate, swimTime: '18:00', releaseTime: new Date(now.getTime() - 60_000) },
-		now
-	);
-	if (!created.ok) throw new Error('seed event failed: ' + JSON.stringify(created));
-	const eventId = created.eventId;
+	const week = await events.createWeek({ releaseTime: new Date(now.getTime() - 60_000) });
+	if (!week.ok) throw new Error("seed week failed: " + JSON.stringify(week));
+	const added = await events.addSwim(week.weekId, { swimDate, swimTime: '18:00' }, now);
+	if (!added.ok) throw new Error("seed swim failed: " + JSON.stringify(added));
+	const swimId = added.swimId;
 
-	const replaced = await events.replaceLaneConfiguration(eventId, [
+	const replaced = await events.replaceLaneConfiguration(swimId, [
 		{ name: 'Source', spotCount: sourceSpots },
 		{ name: 'Target', spotCount: targetSpots }
 	]);
@@ -62,10 +61,10 @@ async function seedOpenEventTwoLanes(
 	const lanes = await db
 		.select({ id: lane.id, name: lane.name })
 		.from(lane)
-		.where(eq(lane.eventId, eventId));
+		.where(eq(lane.swimId, swimId));
 	const sourceLaneId = lanes.find((l) => l.name === 'Source')!.id;
 	const targetLaneId = lanes.find((l) => l.name === 'Target')!.id;
-	return { eventId, sourceLaneId, targetLaneId };
+	return { swimId, sourceLaneId, targetLaneId };
 }
 
 describe.skipIf(!hasRealDb)('ClaimService.moveClaim properties (real PostgreSQL)', () => {
@@ -94,21 +93,21 @@ describe.skipIf(!hasRealDb)('ClaimService.moveClaim properties (real PostgreSQL)
 	}
 
 	/** The available-spot count for a single lane. */
-	async function availableFor(eventId: string, laneId: string, now: Date): Promise<number> {
-		const a = await claims.availability(eventId, now);
+	async function availableFor(swimId: string, laneId: string, now: Date): Promise<number> {
+		const a = await claims.availability(swimId, now);
 		return a.find((l) => l.laneId === laneId)!.available;
 	}
 
 	/** Fill a lane with `fill` active fast-claims, returning the placed claims. */
 	async function fill(
-		eventId: string,
+		swimId: string,
 		laneId: string,
 		count: number,
 		now: Date
 	): Promise<{ claimId: string; spotId: string }[]> {
 		const placed: { claimId: string; spotId: string }[] = [];
 		for (let i = 0; i < count; i++) {
-			const r = await claims.fastClaim(eventId, laneId, identity(), now);
+			const r = await claims.fastClaim(swimId, laneId, identity(), now);
 			expect(r.ok).toBe(true);
 			if (!r.ok) throw new Error('fill failed: ' + JSON.stringify(r));
 			placed.push({ claimId: r.claimId, spotId: r.spotId });
@@ -132,7 +131,7 @@ describe.skipIf(!hasRealDb)('ClaimService.moveClaim properties (real PostgreSQL)
 				async (sourceSpots, targetSpots, targetFillRequested) => {
 					await truncateAll(sql);
 					const now = new Date();
-					const { eventId, sourceLaneId, targetLaneId } = await seedOpenEventTwoLanes(
+					const { swimId, sourceLaneId, targetLaneId } = await seedOpenSwimTwoLanes(
 						events,
 						sourceSpots,
 						targetSpots,
@@ -142,17 +141,17 @@ describe.skipIf(!hasRealDb)('ClaimService.moveClaim properties (real PostgreSQL)
 					// Pre-fill the target lane but always leave at least one free spot,
 					// so the move has somewhere to land (precondition of this property).
 					const targetFill = Math.min(targetFillRequested, targetSpots - 1);
-					await fill(eventId, targetLaneId, targetFill, now);
+					await fill(swimId, targetLaneId, targetFill, now);
 
 					// The claim to move: one active claim in the source lane.
 					const member = identity();
-					const placed = await claims.fastClaim(eventId, sourceLaneId, member, now);
+					const placed = await claims.fastClaim(swimId, sourceLaneId, member, now);
 					expect(placed.ok).toBe(true);
 					if (!placed.ok) return;
 					const fromSpotId = placed.spotId;
 
-					const sourceAvailBefore = await availableFor(eventId, sourceLaneId, now);
-					const targetAvailBefore = await availableFor(eventId, targetLaneId, now);
+					const sourceAvailBefore = await availableFor(swimId, sourceLaneId, now);
+					const targetAvailBefore = await availableFor(swimId, targetLaneId, now);
 
 					// Capture the pre-move identity fields.
 					const [before] = await db
@@ -164,7 +163,7 @@ describe.skipIf(!hasRealDb)('ClaimService.moveClaim properties (real PostgreSQL)
 						.from(claim)
 						.where(eq(claim.id, placed.claimId));
 
-					const moved = await claims.moveClaim(eventId, placed.claimId, targetLaneId, now);
+					const moved = await claims.moveClaim(swimId, placed.claimId, targetLaneId, now);
 					expect(moved.ok).toBe(true);
 					if (!moved.ok) return;
 
@@ -199,8 +198,8 @@ describe.skipIf(!hasRealDb)('ClaimService.moveClaim properties (real PostgreSQL)
 					expect(after.spotId).toBe(moved.toSpotId);
 
 					// Availability shifts by exactly one each way: source +1, target -1 (Req 4.2).
-					const sourceAvailAfter = await availableFor(eventId, sourceLaneId, now);
-					const targetAvailAfter = await availableFor(eventId, targetLaneId, now);
+					const sourceAvailAfter = await availableFor(swimId, sourceLaneId, now);
+					const targetAvailAfter = await availableFor(swimId, targetLaneId, now);
 					expect(sourceAvailAfter).toBe(sourceAvailBefore + 1);
 					expect(targetAvailAfter).toBe(targetAvailBefore - 1);
 				}
@@ -222,7 +221,7 @@ describe.skipIf(!hasRealDb)('ClaimService.moveClaim properties (real PostgreSQL)
 				async (sourceSpots, targetSpots) => {
 					await truncateAll(sql);
 					const now = new Date();
-					const { eventId, sourceLaneId, targetLaneId } = await seedOpenEventTwoLanes(
+					const { swimId, sourceLaneId, targetLaneId } = await seedOpenSwimTwoLanes(
 						events,
 						sourceSpots,
 						targetSpots,
@@ -230,20 +229,20 @@ describe.skipIf(!hasRealDb)('ClaimService.moveClaim properties (real PostgreSQL)
 					);
 
 					// Fill the TARGET lane completely — zero free spots.
-					const targetClaims = await fill(eventId, targetLaneId, targetSpots, now);
+					const targetClaims = await fill(swimId, targetLaneId, targetSpots, now);
 					const targetSpotIds = new Set(targetClaims.map((c) => c.spotId));
 					// Snapshot which claim occupies each target spot, to prove no displacement.
 					const occupantBefore = new Map(targetClaims.map((c) => [c.spotId, c.claimId]));
 
 					// The claim to move: one active claim in the source lane.
 					const member = identity();
-					const placed = await claims.fastClaim(eventId, sourceLaneId, member, now);
+					const placed = await claims.fastClaim(swimId, sourceLaneId, member, now);
 					expect(placed.ok).toBe(true);
 					if (!placed.ok) return;
 					const fromSpotId = placed.spotId;
 
-					const sourceAvailBefore = await availableFor(eventId, sourceLaneId, now);
-					const targetAvailBefore = await availableFor(eventId, targetLaneId, now);
+					const sourceAvailBefore = await availableFor(swimId, sourceLaneId, now);
+					const targetAvailBefore = await availableFor(swimId, targetLaneId, now);
 					expect(targetAvailBefore).toBe(0);
 
 					// The source claim's status before the (rejected) move.
@@ -252,7 +251,7 @@ describe.skipIf(!hasRealDb)('ClaimService.moveClaim properties (real PostgreSQL)
 						.from(claim)
 						.where(eq(claim.id, placed.claimId));
 
-					const moved = await claims.moveClaim(eventId, placed.claimId, targetLaneId, now);
+					const moved = await claims.moveClaim(swimId, placed.claimId, targetLaneId, now);
 
 					// Rejected with lane_full (Req 4.3).
 					expect(moved.ok).toBe(false);
@@ -283,8 +282,8 @@ describe.skipIf(!hasRealDb)('ClaimService.moveClaim properties (real PostgreSQL)
 					}
 
 					// Availability on both lanes is unchanged.
-					expect(await availableFor(eventId, sourceLaneId, now)).toBe(sourceAvailBefore);
-					expect(await availableFor(eventId, targetLaneId, now)).toBe(0);
+					expect(await availableFor(swimId, sourceLaneId, now)).toBe(sourceAvailBefore);
+					expect(await availableFor(swimId, targetLaneId, now)).toBe(0);
 				}
 			),
 			{ numRuns: NUM_RUNS }

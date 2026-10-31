@@ -22,6 +22,7 @@ import postgres from 'postgres';
 
 const PG_UNIQUE_VIOLATION = '23505';
 const PG_CHECK_VIOLATION = '23514';
+const PG_FK_VIOLATION = '23503';
 
 const DATABASE_URL = process.env.DATABASE_URL;
 
@@ -71,21 +72,35 @@ describe.skipIf(!hasRealDb)('schema constraints (real PostgreSQL)', () => {
 		if (sql) await sql.end({ timeout: 5 });
 	});
 
-	/** Create a signup_event row and return its id. Uses safe defaults. */
-	async function makeEvent(): Promise<string> {
+	/** Create a signup_event (week) row and return its id. */
+	async function makeWeek(release = '2998-12-31T10:00:00Z'): Promise<string> {
 		const rows = await sql<{ id: string }[]>`
-			INSERT INTO signup_event (swim_date, swim_time, release_time)
-			VALUES ('2999-01-01', '18:00:00', '2998-12-31T10:00:00Z')
+			INSERT INTO signup_event (release_time)
+			VALUES (${release})
 			RETURNING id
 		`;
 		return rows[0].id;
 	}
 
-	/** Create a lane under an event and return its id. */
-	async function makeLane(eventId: string, name = 'High', spotCount = 10): Promise<string> {
+	/** Create a swim under a week and return its id. */
+	async function makeSwim(
+		eventId: string,
+		swimDate = '2999-01-01',
+		swimTime = '18:00:00'
+	): Promise<string> {
 		const rows = await sql<{ id: string }[]>`
-			INSERT INTO lane (event_id, name, spot_count)
-			VALUES (${eventId}, ${name}, ${spotCount})
+			INSERT INTO swim (event_id, swim_date, swim_time)
+			VALUES (${eventId}, ${swimDate}, ${swimTime})
+			RETURNING id
+		`;
+		return rows[0].id;
+	}
+
+	/** Create a lane under a swim and return its id. */
+	async function makeLane(swimId: string, name = 'High', spotCount = 10): Promise<string> {
+		const rows = await sql<{ id: string }[]>`
+			INSERT INTO lane (swim_id, name, spot_count)
+			VALUES (${swimId}, ${name}, ${spotCount})
 			RETURNING id
 		`;
 		return rows[0].id;
@@ -101,67 +116,101 @@ describe.skipIf(!hasRealDb)('schema constraints (real PostgreSQL)', () => {
 		return rows[0].id;
 	}
 
-	// --- signup_event: release_before_swim CHECK (Req 1.4) ------------------
+	// --- signup_event (week): release-before-swim is NO LONGER a table CHECK --
 
-	it('rejects release_time later than the combined swim datetime', async () => {
-		// swim datetime is 2999-01-01 18:00; release 2999-01-02 is after it.
-		const promise = sql`
-			INSERT INTO signup_event (swim_date, swim_time, release_time)
-			VALUES ('2999-01-01', '18:00:00', '2999-01-02T00:00:00Z')
-		`;
-		await expect(promise).rejects.toMatchObject({ code: PG_CHECK_VIOLATION });
-	});
-
-	it('accepts release_time on or before the swim datetime', async () => {
-		const id = await makeEvent();
+	it('accepts a week with only a release_time (no swim_date/swim_time columns)', async () => {
+		// The week no longer carries a swim date/time, and the old
+		// release_before_swim CHECK is gone (that rule is enforced in the service
+		// when a swim is added). A release_time far in the future is fine on its own.
+		const id = await makeWeek('2999-01-02T00:00:00Z');
 		expect(id).toBeTruthy();
 	});
 
-	// --- lane: name length + uniqueness + spot_count range (Req 2.2/2.3/2.7) -
+	// --- swim: hangs off a week -------------------------------------------
+
+	it('creates a swim under a week and allows multiple swims on the same date', async () => {
+		const eventId = await makeWeek();
+		const morning = await makeSwim(eventId, '2999-01-01', '07:00:00');
+		const evening = await makeSwim(eventId, '2999-01-01', '19:00:00');
+		expect(morning).toBeTruthy();
+		expect(evening).toBeTruthy();
+		expect(morning).not.toBe(evening);
+	});
+
+	it('rejects a swim whose event_id does not exist (FK violation 23503)', async () => {
+		const promise = sql`
+			INSERT INTO swim (event_id, swim_date, swim_time)
+			VALUES ('00000000-0000-0000-0000-000000000000', '2999-01-01', '18:00:00')
+		`;
+		await expect(promise).rejects.toMatchObject({ code: PG_FK_VIOLATION });
+	});
+
+	// --- lane: now requires a swim_id, and uniqueness is per SWIM ------------
+
+	it('rejects a lane whose swim_id does not exist (FK violation 23503)', async () => {
+		const promise = sql`
+			INSERT INTO lane (swim_id, name, spot_count)
+			VALUES ('00000000-0000-0000-0000-000000000000', 'High', 10)
+		`;
+		await expect(promise).rejects.toMatchObject({ code: PG_FK_VIOLATION });
+	});
 
 	it('rejects a lane name that is empty after trimming', async () => {
-		const eventId = await makeEvent();
+		const swimId = await makeSwim(await makeWeek());
 		const promise = sql`
-			INSERT INTO lane (event_id, name, spot_count)
-			VALUES (${eventId}, '    ', 10)
+			INSERT INTO lane (swim_id, name, spot_count)
+			VALUES (${swimId}, '    ', 10)
 		`;
 		await expect(promise).rejects.toMatchObject({ code: PG_CHECK_VIOLATION });
 	});
 
 	it('rejects a lane name longer than 40 characters', async () => {
-		const eventId = await makeEvent();
+		const swimId = await makeSwim(await makeWeek());
 		const longName = 'x'.repeat(41);
 		const promise = sql`
-			INSERT INTO lane (event_id, name, spot_count)
-			VALUES (${eventId}, ${longName}, 10)
+			INSERT INTO lane (swim_id, name, spot_count)
+			VALUES (${swimId}, ${longName}, 10)
 		`;
 		await expect(promise).rejects.toMatchObject({ code: PG_CHECK_VIOLATION });
 	});
 
-	it('rejects a duplicate lane name within the same event', async () => {
-		const eventId = await makeEvent();
-		await makeLane(eventId, 'Intermediate', 10);
+	it('rejects a duplicate lane name within the same swim', async () => {
+		const swimId = await makeSwim(await makeWeek());
+		await makeLane(swimId, 'Intermediate', 10);
 		const promise = sql`
-			INSERT INTO lane (event_id, name, spot_count)
-			VALUES (${eventId}, 'Intermediate', 8)
+			INSERT INTO lane (swim_id, name, spot_count)
+			VALUES (${swimId}, 'Intermediate', 8)
 		`;
 		await expect(promise).rejects.toMatchObject({ code: PG_UNIQUE_VIOLATION });
 	});
 
+	it('allows the same lane name in two different swims of the same week', async () => {
+		const eventId = await makeWeek();
+		const swimA = await makeSwim(eventId, '2999-01-01', '07:00:00');
+		const swimB = await makeSwim(eventId, '2999-01-02', '07:00:00');
+		await makeLane(swimA, 'High', 10);
+		const rows = await sql<{ id: string }[]>`
+			INSERT INTO lane (swim_id, name, spot_count)
+			VALUES (${swimB}, 'High', 10)
+			RETURNING id
+		`;
+		expect(rows[0].id).toBeTruthy();
+	});
+
 	it('rejects a spot_count of 0', async () => {
-		const eventId = await makeEvent();
+		const swimId = await makeSwim(await makeWeek());
 		const promise = sql`
-			INSERT INTO lane (event_id, name, spot_count)
-			VALUES (${eventId}, 'Low', 0)
+			INSERT INTO lane (swim_id, name, spot_count)
+			VALUES (${swimId}, 'Low', 0)
 		`;
 		await expect(promise).rejects.toMatchObject({ code: PG_CHECK_VIOLATION });
 	});
 
 	it('rejects a spot_count of 51', async () => {
-		const eventId = await makeEvent();
+		const swimId = await makeSwim(await makeWeek());
 		const promise = sql`
-			INSERT INTO lane (event_id, name, spot_count)
-			VALUES (${eventId}, 'Low', 51)
+			INSERT INTO lane (swim_id, name, spot_count)
+			VALUES (${swimId}, 'Low', 51)
 		`;
 		await expect(promise).rejects.toMatchObject({ code: PG_CHECK_VIOLATION });
 	});
@@ -169,89 +218,110 @@ describe.skipIf(!hasRealDb)('schema constraints (real PostgreSQL)', () => {
 	// --- claim: status CHECK + capacity invariant (Req 5.1/5.4) --------------
 
 	it('rejects an invalid claim status', async () => {
-		const eventId = await makeEvent();
-		const laneId = await makeLane(eventId);
+		const swimId = await makeSwim(await makeWeek());
+		const laneId = await makeLane(swimId);
 		const spotId = await makeSpot(laneId);
 		const promise = sql`
-			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
-			VALUES (${spotId}, ${eventId}, 'bogus', 'm1', 'Member One')
+			INSERT INTO claim (spot_id, swim_id, status, member_id, member_display)
+			VALUES (${spotId}, ${swimId}, 'bogus', 'm1', 'Member One')
 		`;
 		await expect(promise).rejects.toMatchObject({ code: PG_CHECK_VIOLATION });
 	});
 
 	it('rejects a second active claim on the same spot (unique-violation 23505)', async () => {
-		const eventId = await makeEvent();
-		const laneId = await makeLane(eventId);
+		const swimId = await makeSwim(await makeWeek());
+		const laneId = await makeLane(swimId);
 		const spotId = await makeSpot(laneId);
 
 		await sql`
-			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
-			VALUES (${spotId}, ${eventId}, 'reserved', 'm1', 'Member One')
+			INSERT INTO claim (spot_id, swim_id, status, member_id, member_display)
+			VALUES (${spotId}, ${swimId}, 'reserved', 'm1', 'Member One')
 		`;
 
 		const promise = sql`
-			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
-			VALUES (${spotId}, ${eventId}, 'confirmed', 'm2', 'Member Two')
+			INSERT INTO claim (spot_id, swim_id, status, member_id, member_display)
+			VALUES (${spotId}, ${swimId}, 'confirmed', 'm2', 'Member Two')
 		`;
 		await expect(promise).rejects.toMatchObject({ code: PG_UNIQUE_VIOLATION });
 	});
 
 	it('allows a released claim on a spot that already has an active claim', async () => {
-		const eventId = await makeEvent();
-		const laneId = await makeLane(eventId);
+		const swimId = await makeSwim(await makeWeek());
+		const laneId = await makeLane(swimId);
 		const spotId = await makeSpot(laneId);
 
 		await sql`
-			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
-			VALUES (${spotId}, ${eventId}, 'reserved', 'm1', 'Member One')
+			INSERT INTO claim (spot_id, swim_id, status, member_id, member_display)
+			VALUES (${spotId}, ${swimId}, 'reserved', 'm1', 'Member One')
 		`;
 
 		const rows = await sql<{ id: string }[]>`
-			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
-			VALUES (${spotId}, ${eventId}, 'released', 'm2', 'Member Two')
+			INSERT INTO claim (spot_id, swim_id, status, member_id, member_display)
+			VALUES (${spotId}, ${swimId}, 'released', 'm2', 'Member Two')
 			RETURNING id
 		`;
 		expect(rows[0].id).toBeTruthy();
 	});
 
-	// --- claim: one active claim per member per event (Req 13.1/13.3/13.5) ----
+	// --- claim: one active claim per member per SWIM (Req 13.1/13.3/13.5) -----
 
-	it('rejects a second active claim for the same member in the same event (unique-violation 23505)', async () => {
-		// Two distinct spots in the same event, both claimed by the same member:
+	it('rejects a second active claim for the same member in the same swim (unique-violation 23505)', async () => {
+		// Two distinct spots in the same swim, both claimed by the same member:
 		// the per-member index must reject the second active claim.
-		const eventId = await makeEvent();
-		const laneId = await makeLane(eventId);
+		const swimId = await makeSwim(await makeWeek());
+		const laneId = await makeLane(swimId);
 		const spotA = await makeSpot(laneId, 1);
 		const spotB = await makeSpot(laneId, 2);
 
 		await sql`
-			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
-			VALUES (${spotA}, ${eventId}, 'reserved', 'member-1', 'Member One')
+			INSERT INTO claim (spot_id, swim_id, status, member_id, member_display)
+			VALUES (${spotA}, ${swimId}, 'reserved', 'member-1', 'Member One')
 		`;
 
 		const promise = sql`
-			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
-			VALUES (${spotB}, ${eventId}, 'confirmed', 'member-1', 'Member One')
+			INSERT INTO claim (spot_id, swim_id, status, member_id, member_display)
+			VALUES (${spotB}, ${swimId}, 'confirmed', 'member-1', 'Member One')
 		`;
 		await expect(promise).rejects.toMatchObject({ code: PG_UNIQUE_VIOLATION });
 	});
 
-	it('allows a released claim for a member who already holds an active claim in the event', async () => {
+	it('allows the same member to hold an active claim in two different swims of the same week', async () => {
+		// The per-member invariant is now SWIM-scoped: a member may claim one spot
+		// in each swim of the week (e.g. Monday and Wednesday).
+		const eventId = await makeWeek();
+		const swimA = await makeSwim(eventId, '2999-01-01', '07:00:00');
+		const swimB = await makeSwim(eventId, '2999-01-02', '07:00:00');
+		const spotA = await makeSpot(await makeLane(swimA));
+		const spotB = await makeSpot(await makeLane(swimB));
+
+		await sql`
+			INSERT INTO claim (spot_id, swim_id, status, member_id, member_display)
+			VALUES (${spotA}, ${swimA}, 'confirmed', 'member-1', 'Member One')
+		`;
+		const rows = await sql<{ id: string }[]>`
+			INSERT INTO claim (spot_id, swim_id, status, member_id, member_display)
+			VALUES (${spotB}, ${swimB}, 'confirmed', 'member-1', 'Member One')
+			RETURNING id
+		`;
+		expect(rows[0].id).toBeTruthy();
+	});
+
+	it('allows a released claim for a member who already holds an active claim in the swim', async () => {
 		// A 'released' claim is outside the per-member index predicate, so the
 		// member remains free to hold exactly one active claim (Req 13.5).
-		const eventId = await makeEvent();
-		const laneId = await makeLane(eventId);
+		const swimId = await makeSwim(await makeWeek());
+		const laneId = await makeLane(swimId);
 		const spotA = await makeSpot(laneId, 1);
 		const spotB = await makeSpot(laneId, 2);
 
 		await sql`
-			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
-			VALUES (${spotA}, ${eventId}, 'reserved', 'member-1', 'Member One')
+			INSERT INTO claim (spot_id, swim_id, status, member_id, member_display)
+			VALUES (${spotA}, ${swimId}, 'reserved', 'member-1', 'Member One')
 		`;
 
 		const rows = await sql<{ id: string }[]>`
-			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
-			VALUES (${spotB}, ${eventId}, 'released', 'member-1', 'Member One')
+			INSERT INTO claim (spot_id, swim_id, status, member_id, member_display)
+			VALUES (${spotB}, ${swimId}, 'released', 'member-1', 'Member One')
 			RETURNING id
 		`;
 		expect(rows[0].id).toBeTruthy();
@@ -260,8 +330,8 @@ describe.skipIf(!hasRealDb)('schema constraints (real PostgreSQL)', () => {
 	// --- share_link: token uniqueness (Req 3.1) ------------------------------
 
 	it('rejects a duplicate share_link token', async () => {
-		const eventA = await makeEvent();
-		const eventB = await makeEvent();
+		const eventA = await makeWeek();
+		const eventB = await makeWeek();
 		await sql`
 			INSERT INTO share_link (event_id, token)
 			VALUES (${eventA}, 'shared-token')

@@ -3,8 +3,10 @@
 	sourcing every colour/font from the centralized theme tokens (Req 10.1/10.3).
 
 	Content comes from HomePageService via +page.server.ts (a thin adapter):
-	  - upcomingSwims: next 20 future swims, each with its release time (7.2) and
-	    an open / not-yet-open sign-up label (7.3/7.4);
+	  - upcomingWeeks: next 20 upcoming weeks, each a clickable card linking to its
+	    sign-up page (/e/{shareToken}, which shows the whole week), with its release
+	    time (7.2), its list of upcoming swims, and an open / not-yet-open label
+	    (7.3/7.4);
 	  - noUpcomingSwims + message: the "no scheduled swims" state (7.6);
 	  - socialEvents: upcoming socials, title/date/description (7.5).
 
@@ -49,6 +51,17 @@
 			minute: '2-digit'
 		});
 	}
+
+	/** A short label for a week's date range (single date when first === last). */
+	function weekRange(first: string, last: string): string {
+		if (!last || first === last) return formatDate(first);
+		return `${formatDate(first)} – ${formatDate(last)}`;
+	}
+
+	/** "N swims this week" / "1 swim this week" for the card subtitle. */
+	function swimSummary(swims: { swimId: string }[]): string {
+		return `${swims.length} ${swims.length === 1 ? 'swim' : 'swims'} this week`;
+	}
 </script>
 
 <svelte:head>
@@ -61,7 +74,7 @@
 		<p class="tagline">Lane sign-ups, upcoming swims, and club socials.</p>
 	</header>
 
-	<!-- Next swims (Req 7.1–7.4, 7.6) -->
+	<!-- Upcoming weeks (Req 7.1–7.4, 7.6) -->
 	<section aria-labelledby="swims-heading" class="section">
 		<h2 id="swims-heading">Upcoming swims</h2>
 
@@ -69,44 +82,52 @@
 			<p class="empty-state">{data.noUpcomingSwimsMessage}</p>
 		{:else}
 			<ul class="card-list" role="list">
-				{#each data.upcomingSwims as swim (swim.eventId)}
+				{#each data.upcomingWeeks as week (week.weekId)}
 					<li>
-						{#if swim.signupStatus === 'open' && swim.shareToken}
+						{#if week.signupStatus === 'open' && week.shareToken}
 							<!--
-								An open swim with a share link is navigable: the whole card is a
-								real anchor to its claim page (/e/{token}), keyboard-focusable and
-								meeting the 44px touch target. Not-yet-open swims, and open swims
-								with no share link, stay as static cards below so a tap never leads
-								somewhere broken.
+								An open week with a share link is navigable: the whole card is a
+								real anchor to its claim page (/e/{token}), which shows the whole
+								week. Keyboard-focusable and meeting the 44px touch target.
+								Not-yet-open weeks, and open weeks with no share link, stay as
+								static cards so a tap never leads somewhere broken.
 							-->
-							<a class="card card-link" href="/e/{swim.shareToken}">
+							<a class="card card-link" href="/e/{week.shareToken}">
 								<div class="card-main">
-									<p class="card-title">{formatDate(swim.swimDate)}</p>
-									<p class="card-sub">Swim at {formatTime(swim.swimTime)}</p>
+									<p class="card-title">{weekRange(week.firstSwimDate, week.lastSwimDate)}</p>
+									<p class="card-sub">{swimSummary(week.swims)}</p>
 								</div>
 
-								<p class="card-meta">
-									Sign-ups release: {formatDateTime(swim.releaseTime)}
-								</p>
+								<ul class="swim-lines" role="list">
+									{#each week.swims as swim (swim.swimId)}
+										<li class="swim-line">
+											{formatDate(swim.swimDate)} · {formatTime(swim.swimTime)}
+										</li>
+									{/each}
+								</ul>
 
-								<span class="status status-open">Sign-ups open — tap to sign up</span>
+								<span class="status status-open">Sign-ups open — tap to sign up for the week</span>
 							</a>
 						{:else}
 							<div class="card">
 								<div class="card-main">
-									<p class="card-title">{formatDate(swim.swimDate)}</p>
-									<p class="card-sub">Swim at {formatTime(swim.swimTime)}</p>
+									<p class="card-title">{weekRange(week.firstSwimDate, week.lastSwimDate)}</p>
+									<p class="card-sub">{swimSummary(week.swims)}</p>
 								</div>
 
-								<p class="card-meta">
-									Sign-ups release: {formatDateTime(swim.releaseTime)}
-								</p>
+								<ul class="swim-lines" role="list">
+									{#each week.swims as swim (swim.swimId)}
+										<li class="swim-line">
+											{formatDate(swim.swimDate)} · {formatTime(swim.swimTime)}
+										</li>
+									{/each}
+								</ul>
 
-								{#if swim.signupStatus === 'open'}
+								{#if week.signupStatus === 'open'}
 									<p class="status status-open">Sign-ups open</p>
 								{:else}
 									<p class="status status-pending">
-										Sign-ups not yet open — opens {formatDateTime(swim.releaseTime)}
+										Sign-ups not yet open — opens {formatDateTime(week.releaseTime)}
 									</p>
 								{/if}
 							</div>
@@ -244,11 +265,21 @@
 		color: var(--color-accent-alt);
 	}
 
-	.card-meta {
+	/* The per-day list inside a week card. */
+	.swim-lines {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+	}
+
+	.swim-line {
 		margin: 0;
 		font-size: 0.9rem;
 		color: var(--color-text);
-		opacity: 0.8;
+		opacity: 0.85;
 	}
 
 	.card-body {

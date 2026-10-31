@@ -14,11 +14,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import type postgres from 'postgres';
-import { HomePageService, MAX_UPCOMING_SWIMS, NO_SWIMS_MESSAGE } from './home-page-service';
+import { HomePageService, MAX_UPCOMING_WEEKS, NO_SWIMS_MESSAGE } from './home-page-service';
 import { SocialEventService } from './social-event-service';
 import { combinedSwimDatetime, generateToken } from './event-service';
 import { db } from '../db';
-import { shareLink, signupEvent } from '../db/schema';
+import { shareLink, signupEvent, swim } from '../db/schema';
 import { hasRealDb, rebuildSchema, skipReason, truncateAll } from './test-db';
 
 const NUM_RUNS = 100;
@@ -37,26 +37,31 @@ function hms(d: Date): string {
 }
 
 /**
- * Insert a signup event directly (bypassing EventService validation so we can
- * freely place swims in the past or future). The DB CHECK requires
- * release_time <= swim datetime, so the caller must honour that.
+ * Insert a week (signup event) + a single swim directly (bypassing EventService
+ * validation so we can freely place swims in the past or future). There is no
+ * longer a table CHECK tying the release to the swim datetime — that rule lives
+ * in the service — so the helper can place a swim anywhere. Returns the week id
+ * and the swim id (home-page entries are keyed by swim).
  */
-async function insertEvent(swimAt: Date, releaseAt: Date): Promise<string> {
-	const [row] = await db
+async function insertWeekSwim(
+	swimAt: Date,
+	releaseAt: Date
+): Promise<{ weekId: string; swimId: string }> {
+	const [week] = await db
 		.insert(signupEvent)
-		.values({
-			swimDate: ymd(swimAt),
-			swimTime: hms(swimAt),
-			releaseTime: releaseAt
-		})
+		.values({ releaseTime: releaseAt })
 		.returning({ id: signupEvent.id });
-	return row.id;
+	const [s] = await db
+		.insert(swim)
+		.values({ eventId: week.id, swimDate: ymd(swimAt), swimTime: hms(swimAt) })
+		.returning({ id: swim.id });
+	return { weekId: week.id, swimId: s.id };
 }
 
-/** Create a share link for an event directly (bypassing the writing service). */
-async function insertShareLink(eventId: string): Promise<string> {
+/** Create a share link for a week directly (bypassing the writing service). */
+async function insertShareLink(weekId: string): Promise<string> {
 	const token = generateToken();
-	await db.insert(shareLink).values({ eventId, token });
+	await db.insert(shareLink).values({ eventId: weekId, token });
 	return token;
 }
 
@@ -94,51 +99,59 @@ describe.skipIf(!hasRealDb)('HomePageService (real PostgreSQL)', () => {
 				async (specs) => {
 					await truncateAll(sql);
 
-					const expected: { id: string; swimMs: number; releaseMs: number }[] = [];
+					// Each spec seeds a distinct WEEK with ONE swim, so each future swim
+					// maps 1:1 to an upcoming-week entry keyed by its weekId.
+					const expected: { weekId: string; swimMs: number; releaseMs: number }[] = [];
 
 					for (const spec of specs) {
 						const swimAt = new Date(NOW.getTime() + spec.swimOffsetMin * 60_000);
 						const releaseAt = new Date(swimAt.getTime() - spec.releaseBeforeSwimMin * 60_000);
-						const id = await insertEvent(swimAt, releaseAt);
+						const { weekId } = await insertWeekSwim(swimAt, releaseAt);
 
 						// Compare using the SAME combined-datetime convention the service
 						// uses (second-truncated swim date+time, UTC).
 						const swimMs = combinedSwimDatetime(ymd(swimAt), hms(swimAt)).getTime();
 						if (swimMs > NOW.getTime()) {
-							expected.push({ id, swimMs, releaseMs: releaseAt.getTime() });
+							expected.push({ weekId, swimMs, releaseMs: releaseAt.getTime() });
 						}
 					}
 
-					// Expected: future swims ascending by swim datetime, capped at 20.
+					// Expected: future weeks ascending by their swim datetime, capped at 20.
 					expected.sort((a, b) => a.swimMs - b.swimMs);
-					const expectedTop = expected.slice(0, MAX_UPCOMING_SWIMS);
+					const expectedTop = expected.slice(0, MAX_UPCOMING_WEEKS);
 
 					const view = await service.getHomePage(NOW);
 
 					// Count & cap (Req 7.1).
-					expect(view.upcomingSwims.length).toBe(expectedTop.length);
-					expect(view.upcomingSwims.length).toBeLessThanOrEqual(MAX_UPCOMING_SWIMS);
+					expect(view.upcomingWeeks.length).toBe(expectedTop.length);
+					expect(view.upcomingWeeks.length).toBeLessThanOrEqual(MAX_UPCOMING_WEEKS);
 
-					// Ascending order by swim datetime (Req 7.1).
-					for (let i = 1; i < view.upcomingSwims.length; i++) {
-						const prev = view.upcomingSwims[i - 1];
-						const cur = view.upcomingSwims[i];
-						const prevMs = combinedSwimDatetime(prev.swimDate, prev.swimTime).getTime();
-						const curMs = combinedSwimDatetime(cur.swimDate, cur.swimTime).getTime();
+					// Ascending order by the week's earliest swim datetime (Req 7.1).
+					for (let i = 1; i < view.upcomingWeeks.length; i++) {
+						const prev = view.upcomingWeeks[i - 1];
+						const cur = view.upcomingWeeks[i];
+						const prevMs = combinedSwimDatetime(
+							prev.swims[0].swimDate,
+							prev.swims[0].swimTime
+						).getTime();
+						const curMs = combinedSwimDatetime(
+							cur.swims[0].swimDate,
+							cur.swims[0].swimTime
+						).getTime();
 						expect(prevMs).toBeLessThanOrEqual(curMs);
 						// Every selected swim is strictly in the future (Req 7.1).
 						expect(curMs).toBeGreaterThan(NOW.getTime());
 					}
 
 					// Release time (Req 7.2) and open / not-yet-open status (Req 7.3/7.4).
-					const expectedById = new Map(expectedTop.map((e) => [e.id, e]));
-					for (const swim of view.upcomingSwims) {
-						const exp = expectedById.get(swim.eventId);
+					const expectedById = new Map(expectedTop.map((e) => [e.weekId, e]));
+					for (const weekEntry of view.upcomingWeeks) {
+						const exp = expectedById.get(weekEntry.weekId);
 						expect(exp).toBeDefined();
 						if (!exp) continue;
-						expect(swim.releaseTime.getTime()).toBe(exp.releaseMs);
+						expect(weekEntry.releaseTime.getTime()).toBe(exp.releaseMs);
 						const expectedStatus = exp.releaseMs <= NOW.getTime() ? 'open' : 'not_yet_open';
-						expect(swim.signupStatus).toBe(expectedStatus);
+						expect(weekEntry.signupStatus).toBe(expectedStatus);
 					}
 				}
 			),
@@ -146,11 +159,11 @@ describe.skipIf(!hasRealDb)('HomePageService (real PostgreSQL)', () => {
 		);
 	});
 
-	// Feature: lane-signups, Property 17b: each upcoming swim carries the share
-	// link token of its event when a share link exists, and null when it does
+	// Feature: lane-signups, Property 17b: each upcoming week carries the share
+	// link token of its week when a share link exists, and null when it does
 	// not. The home page reads the token read-only (it never creates a link), so
-	// only events seeded with a share_link row expose a token (Req 3.x, 7.x).
-	it('Property 17: upcoming swims expose the event share token, or null when none exists', async () => {
+	// only weeks seeded with a share_link row expose a token (Req 3.x, 7.x).
+	it('Property 17: upcoming weeks expose the week share token, or null when none exists', async () => {
 		await fc.assert(
 			fc.asyncProperty(
 				// Each future swim: minutes-from-now (> 0) and whether it has a share link.
@@ -164,24 +177,24 @@ describe.skipIf(!hasRealDb)('HomePageService (real PostgreSQL)', () => {
 				async (specs) => {
 					await truncateAll(sql);
 
-					// eventId -> expected token (string when linked, null otherwise).
+					// weekId -> expected token (string when the week is linked, null otherwise).
 					const expectedToken = new Map<string, string | null>();
 
 					for (const spec of specs) {
 						const swimAt = new Date(NOW.getTime() + spec.swimOffsetMin * 60_000);
-						// Release in the past so the swim is 'open' and surely listed.
+						// Release in the past so the week is 'open' and surely listed.
 						const releaseAt = new Date(NOW.getTime() - 60_000);
-						const id = await insertEvent(swimAt, releaseAt);
-						const token = spec.hasLink ? await insertShareLink(id) : null;
-						expectedToken.set(id, token);
+						const { weekId } = await insertWeekSwim(swimAt, releaseAt);
+						const token = spec.hasLink ? await insertShareLink(weekId) : null;
+						expectedToken.set(weekId, token);
 					}
 
 					const view = await service.getHomePage(NOW);
 
-					expect(view.upcomingSwims.length).toBe(expectedToken.size);
-					for (const swim of view.upcomingSwims) {
-						expect(expectedToken.has(swim.eventId)).toBe(true);
-						expect(swim.shareToken).toBe(expectedToken.get(swim.eventId) ?? null);
+					expect(view.upcomingWeeks.length).toBe(expectedToken.size);
+					for (const weekEntry of view.upcomingWeeks) {
+						expect(expectedToken.has(weekEntry.weekId)).toBe(true);
+						expect(weekEntry.shareToken).toBe(expectedToken.get(weekEntry.weekId) ?? null);
 					}
 				}
 			),
@@ -244,10 +257,10 @@ describe.skipIf(!hasRealDb)('HomePageService (real PostgreSQL)', () => {
 
 		// Insert only a PAST swim so there is nothing upcoming.
 		const pastSwim = new Date(NOW.getTime() - 86_400_000);
-		await insertEvent(pastSwim, new Date(pastSwim.getTime() - 3_600_000));
+		await insertWeekSwim(pastSwim, new Date(pastSwim.getTime() - 3_600_000));
 
 		const view = await service.getHomePage(NOW);
-		expect(view.upcomingSwims).toHaveLength(0);
+		expect(view.upcomingWeeks).toHaveLength(0);
 		expect(view.noUpcomingSwims).toBe(true);
 		expect(view.noUpcomingSwimsMessage).toBe(NO_SWIMS_MESSAGE);
 	});

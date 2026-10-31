@@ -5,22 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1792686498461,
-      "tag": "0000_abnormal_hulk",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1792948395787,
-      "tag": "0001_silent_lilandra",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1793381596531,
-      "tag": "0002_friendly_talos",
+      "when": 1793449092587,
+      "tag": "0000_flimsy_lady_mastermind",
       "breakpoints": true
     }
   ]

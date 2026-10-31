@@ -36,31 +36,26 @@ function identity(): ClaimIdentity {
  * allowed) with the given lanes. Returns the event id and each lane's id in the
  * order the lanes were supplied.
  */
-async function seedOpenEvent(
+async function seedOpenSwim(
 	events: EventService,
 	lanes: Array<{ name: string; spotCount: number }>,
 	now: Date
-): Promise<{ eventId: string; laneIds: string[] }> {
+): Promise<{ swimId: string; laneIds: string[] }> {
 	const swim = new Date(now.getTime() + 365 * 86_400_000);
 	const swimDate = swim.toISOString().slice(0, 10);
-	const created = await events.createEvent(
-		{
-			swimDate,
-			swimTime: '18:00',
-			releaseTime: new Date(now.getTime() - 60_000)
-		},
-		now
-	);
-	if (!created.ok) throw new Error('seed event failed: ' + JSON.stringify(created));
-	const eventId = created.eventId;
+	const week = await events.createWeek({ releaseTime: new Date(now.getTime() - 60_000) });
+	if (!week.ok) throw new Error('seed week failed: ' + JSON.stringify(week));
+	const added = await events.addSwim(week.weekId, { swimDate, swimTime: '18:00' }, now);
+	if (!added.ok) throw new Error('seed swim failed: ' + JSON.stringify(added));
+	const swimId = added.swimId;
 
-	const replaced = await events.replaceLaneConfiguration(eventId, lanes);
+	const replaced = await events.replaceLaneConfiguration(swimId, lanes);
 	if (!replaced.ok) throw new Error('seed lanes failed: ' + JSON.stringify(replaced));
 
 	const rows = await db
 		.select({ id: lane.id, name: lane.name })
 		.from(lane)
-		.where(eq(lane.eventId, eventId));
+		.where(eq(lane.swimId, swimId));
 	// Map lane ids back in the order the caller supplied them by name.
 	const byName = new Map(rows.map((r) => [r.name, r.id]));
 	const laneIds = lanes.map((l) => {
@@ -68,7 +63,7 @@ async function seedOpenEvent(
 		if (!id) throw new Error('seed lane missing: ' + l.name);
 		return id;
 	});
-	return { eventId, laneIds };
+	return { swimId, laneIds };
 }
 
 /** Snapshot every claim row's (id, status, spotId) for an unchanged assertion. */
@@ -100,15 +95,15 @@ describe.skipIf(!hasRealDb)('ClaimService.moveClaim rejection scenarios (real Po
 		await truncateAll(sql);
 		const now = new Date();
 		const {
-			eventId,
+			swimId,
 			laneIds: [laneA, laneB]
-		} = await seedOpenEvent(events, [{ name: 'Lane A', spotCount: 2 }, { name: 'Lane B', spotCount: 2 }], now);
+		} = await seedOpenSwim(events, [{ name: 'Lane A', spotCount: 2 }, { name: 'Lane B', spotCount: 2 }], now);
 
 		// Claim a spot in Lane A, then release it so the claim is non-active.
-		const seeded = await claims.fastClaim(eventId, laneA, identity(), now);
+		const seeded = await claims.fastClaim(swimId, laneA, identity(), now);
 		expect(seeded.ok).toBe(true);
 		if (!seeded.ok) return;
-		const removed = await claims.removeClaim(eventId, seeded.claimId);
+		const removed = await claims.removeClaim(swimId, seeded.claimId);
 		expect(removed.ok).toBe(true);
 
 		const before = await snapshotClaims();
@@ -116,7 +111,7 @@ describe.skipIf(!hasRealDb)('ClaimService.moveClaim rejection scenarios (real Po
 		expect(before[0].status).toBe('released');
 
 		// Attempt to move the now-released claim into Lane B.
-		const res = await claims.moveClaim(eventId, seeded.claimId, laneB, now);
+		const res = await claims.moveClaim(swimId, seeded.claimId, laneB, now);
 		expect(res.ok).toBe(false);
 		if (res.ok) return;
 		expect(res.error).toBe('not_active');
@@ -132,16 +127,16 @@ describe.skipIf(!hasRealDb)('ClaimService.moveClaim rejection scenarios (real Po
 		await truncateAll(sql);
 		const reservedAt = new Date();
 		const {
-			eventId,
+			swimId,
 			laneIds: [laneA, laneB]
-		} = await seedOpenEvent(
+		} = await seedOpenSwim(
 			events,
 			[{ name: 'Lane A', spotCount: 2 }, { name: 'Lane B', spotCount: 2 }],
 			reservedAt
 		);
 
 		// Reserve a spot in Lane A; the reservation expires after the grace window.
-		const seeded = await claims.fastClaim(eventId, laneA, identity(), reservedAt);
+		const seeded = await claims.fastClaim(swimId, laneA, identity(), reservedAt);
 		expect(seeded.ok).toBe(true);
 		if (!seeded.ok) return;
 
@@ -151,7 +146,7 @@ describe.skipIf(!hasRealDb)('ClaimService.moveClaim rejection scenarios (real Po
 
 		// Move with a `now` strictly past the expiry: the claim is no longer active.
 		const afterExpiry = new Date(reservedAt.getTime() + GRACE_PERIOD_MS + 60_000);
-		const res = await claims.moveClaim(eventId, seeded.claimId, laneB, afterExpiry);
+		const res = await claims.moveClaim(swimId, seeded.claimId, laneB, afterExpiry);
 		expect(res.ok).toBe(false);
 		if (res.ok) return;
 		expect(res.error).toBe('not_active');
@@ -167,17 +162,17 @@ describe.skipIf(!hasRealDb)('ClaimService.moveClaim rejection scenarios (real Po
 		await truncateAll(sql);
 		const now = new Date();
 		const {
-			eventId,
+			swimId,
 			laneIds: [laneA, laneB]
-		} = await seedOpenEvent(events, [{ name: 'Lane A', spotCount: 2 }, { name: 'Lane B', spotCount: 2 }], now);
+		} = await seedOpenSwim(events, [{ name: 'Lane A', spotCount: 2 }, { name: 'Lane B', spotCount: 2 }], now);
 
 		// Seed one real active claim so we can prove it is left untouched.
-		const seeded = await claims.fastClaim(eventId, laneA, identity(), now);
+		const seeded = await claims.fastClaim(swimId, laneA, identity(), now);
 		expect(seeded.ok).toBe(true);
 
 		const before = await snapshotClaims();
 
-		const res = await claims.moveClaim(eventId, randomUUID(), laneB, now);
+		const res = await claims.moveClaim(swimId, randomUUID(), laneB, now);
 		expect(res.ok).toBe(false);
 		if (res.ok) return;
 		expect(res.error).toBe('not_found');
@@ -192,18 +187,18 @@ describe.skipIf(!hasRealDb)('ClaimService.moveClaim rejection scenarios (real Po
 	it('Admin Req 4.6: moving a claim scoped to the wrong event returns not_found with no change', async () => {
 		await truncateAll(sql);
 		const now = new Date();
-		const eventA = await seedOpenEvent(events, [{ name: 'Lane A', spotCount: 2 }], now);
-		const eventB = await seedOpenEvent(events, [{ name: 'Lane B', spotCount: 2 }], now);
+		const eventA = await seedOpenSwim(events, [{ name: 'Lane A', spotCount: 2 }], now);
+		const eventB = await seedOpenSwim(events, [{ name: 'Lane B', spotCount: 2 }], now);
 
 		// A real active claim lives in event A.
-		const seeded = await claims.fastClaim(eventA.eventId, eventA.laneIds[0], identity(), now);
+		const seeded = await claims.fastClaim(eventA.swimId, eventA.laneIds[0], identity(), now);
 		expect(seeded.ok).toBe(true);
 		if (!seeded.ok) return;
 
 		const before = await snapshotClaims();
 
 		// Try to move event A's claim id but scoped to event B (into event B's lane).
-		const res = await claims.moveClaim(eventB.eventId, seeded.claimId, eventB.laneIds[0], now);
+		const res = await claims.moveClaim(eventB.swimId, seeded.claimId, eventB.laneIds[0], now);
 		expect(res.ok).toBe(false);
 		if (res.ok) return;
 		expect(res.error).toBe('not_found');
@@ -224,17 +219,17 @@ describe.skipIf(!hasRealDb)('ClaimService.moveClaim rejection scenarios (real Po
 		await truncateAll(sql);
 		const now = new Date();
 		const {
-			eventId,
+			swimId,
 			laneIds: [laneA]
-		} = await seedOpenEvent(events, [{ name: 'Lane A', spotCount: 2 }], now);
+		} = await seedOpenSwim(events, [{ name: 'Lane A', spotCount: 2 }], now);
 
-		const seeded = await claims.fastClaim(eventId, laneA, identity(), now);
+		const seeded = await claims.fastClaim(swimId, laneA, identity(), now);
 		expect(seeded.ok).toBe(true);
 		if (!seeded.ok) return;
 
 		const before = await snapshotClaims();
 
-		const res = await claims.moveClaim(eventId, seeded.claimId, randomUUID(), now);
+		const res = await claims.moveClaim(swimId, seeded.claimId, randomUUID(), now);
 		expect(res.ok).toBe(false);
 		if (res.ok) return;
 		expect(res.error).toBe('not_found');
@@ -248,17 +243,17 @@ describe.skipIf(!hasRealDb)('ClaimService.moveClaim rejection scenarios (real Po
 	it('Admin Req 4.6: moving to a foreign-event target lane returns not_found with no change', async () => {
 		await truncateAll(sql);
 		const now = new Date();
-		const eventA = await seedOpenEvent(events, [{ name: 'Lane A', spotCount: 2 }], now);
-		const eventB = await seedOpenEvent(events, [{ name: 'Lane B', spotCount: 2 }], now);
+		const eventA = await seedOpenSwim(events, [{ name: 'Lane A', spotCount: 2 }], now);
+		const eventB = await seedOpenSwim(events, [{ name: 'Lane B', spotCount: 2 }], now);
 
 		// Active claim lives in event A; the target lane belongs to event B.
-		const seeded = await claims.fastClaim(eventA.eventId, eventA.laneIds[0], identity(), now);
+		const seeded = await claims.fastClaim(eventA.swimId, eventA.laneIds[0], identity(), now);
 		expect(seeded.ok).toBe(true);
 		if (!seeded.ok) return;
 
 		const before = await snapshotClaims();
 
-		const res = await claims.moveClaim(eventA.eventId, seeded.claimId, eventB.laneIds[0], now);
+		const res = await claims.moveClaim(eventA.swimId, seeded.claimId, eventB.laneIds[0], now);
 		expect(res.ok).toBe(false);
 		if (res.ok) return;
 		expect(res.error).toBe('not_found');

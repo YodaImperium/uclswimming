@@ -1,19 +1,20 @@
-// src/routes/admin/events/[id]/lanes/+page.server.ts
+// src/routes/admin/events/[id]/swims/[swimId]/lanes/+page.server.ts
 //
-// Edit lane configuration (Task 13, Req 2.1–2.8). Thin adapter over
-// EventService: `load` reads the current lanes to prefill the form; the default
-// action parses the submitted rows (serialized as JSON in a hidden field) and
-// calls replaceLaneConfiguration. On validation error it re-renders retaining
-// the submitted rows and the field errors (Req 2.4–2.7); on success it
-// redirects back to the event page (Req 2.8). An unknown id throws a 404.
+// Edit the lane configuration for ONE SWIM (Task 4, Req 2.1–2.8). Thin adapter
+// over EventService: `load` reads the swim's current lanes (via the week admin
+// view, filtered to this swim) to prefill the form; the default action parses
+// the submitted rows (serialized as JSON in a hidden field) and calls
+// replaceLaneConfiguration(swimId). On validation error it re-renders retaining
+// the submitted rows and field errors (Req 2.4–2.7); on success it redirects
+// back to the week page (Req 2.8). An unknown week/swim throws a 404.
 
 import { error, fail, redirect } from '@sveltejs/kit';
-import { requireAdmin } from '../../../../../lib/server/auth';
+import { requireAdmin } from '../../../../../../../lib/server/auth';
 import {
 	EventService,
 	type FieldError,
 	type LaneInput
-} from '../../../../../lib/server/services/event-service';
+} from '../../../../../../../lib/server/services/event-service';
 import type { Actions, PageServerLoad } from './$types';
 
 /** A lane row as edited in the UI (spotCount kept as a string for the input). */
@@ -24,6 +25,9 @@ interface LaneRow {
 
 interface LanesPageData {
 	eventId: string;
+	swimId: string;
+	swimDate: string;
+	swimTime: string;
 	lanes: LaneRow[];
 }
 
@@ -33,14 +37,22 @@ export const load: PageServerLoad = async ({
 	url
 }): Promise<LanesPageData> => {
 	requireAdmin(locals, url.pathname + url.search);
-	const result = await new EventService().getEventForAdmin(params.id);
+	const result = await new EventService().getWeekForAdmin(params.id);
 	if (!result.ok) {
-		throw error(404, 'This sign-up event could not be found.');
+		throw error(404, 'This sign-up week could not be found.');
+	}
+
+	const swim = result.swims.find((s) => s.swimId === params.swimId);
+	if (!swim) {
+		throw error(404, 'This swim could not be found.');
 	}
 
 	return {
-		eventId: result.event.id,
-		lanes: result.lanes.map((l) => ({ name: l.name, spotCount: String(l.spotCount) }))
+		eventId: result.week.id,
+		swimId: swim.swimId,
+		swimDate: swim.swimDate,
+		swimTime: swim.swimTime,
+		lanes: swim.lanes.map((l) => ({ name: l.name, spotCount: String(l.spotCount) }))
 	};
 };
 
@@ -86,11 +98,11 @@ export const actions: Actions = {
 			spotCount: r.spotCount.trim() === '' ? NaN : Number(r.spotCount)
 		}));
 
-		const result = await new EventService().replaceLaneConfiguration(params.id, lanes);
+		const result = await new EventService().replaceLaneConfiguration(params.swimId, lanes);
 
 		if (!result.ok) {
 			if (result.error === 'not_found') {
-				throw error(404, 'This sign-up event could not be found.');
+				throw error(404, 'This swim could not be found.');
 			}
 			// Req 2.4–2.7: reject and re-render retaining the user's input + errors.
 			return fail(400, {
@@ -100,7 +112,7 @@ export const actions: Actions = {
 			});
 		}
 
-		// Req 2.8: saved — back to the event page.
+		// Req 2.8: saved — back to the week page.
 		redirect(303, `/admin/events/${params.id}`);
 	}
 };

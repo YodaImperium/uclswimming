@@ -1,6 +1,6 @@
 <!--
-	Admin index (Task 13). Lists signup events with links to each event's
-	management page, plus links to create a new event and manage socials.
+	Admin index (Task 5). Lists sign-up WEEKS with links to each week's
+	management page, plus links to create a new week and manage socials.
 	Mobile-first single column (Req 9); colours/fonts from theme tokens only
 	(Req 10.3) — no hex or font literals in this markup.
 -->
@@ -22,11 +22,6 @@
 		});
 	}
 
-	/** "HH:MM:SS" -> "HH:MM". */
-	function formatTime(hms: string): string {
-		return hms.slice(0, 5);
-	}
-
 	/** A Date (release time) -> readable local date + time. */
 	function formatDateTime(d: Date): string {
 		if (isNaN(d.getTime())) return '';
@@ -38,6 +33,13 @@
 			minute: '2-digit'
 		});
 	}
+
+	/** A short label for the week's date range (or a note when it has no swims). */
+	function weekRange(first: string | null, last: string | null): string {
+		if (!first) return 'No swims yet';
+		if (!last || first === last) return formatDate(first);
+		return `${formatDate(first)} – ${formatDate(last)}`;
+	}
 </script>
 
 <svelte:head>
@@ -47,29 +49,32 @@
 <main class="app-container">
 	<header class="admin-header">
 		<h1>Admin</h1>
-		<p class="tagline">Manage sign-up events and club socials.</p>
+		<p class="tagline">Manage sign-up weeks and club socials.</p>
 	</header>
 
 	<nav class="admin-actions" aria-label="Admin shortcuts">
-		<a class="control" href="/admin/events/new">New event</a>
+		<a class="control" href="/admin/events/new">New week</a>
 		<a class="control control-secondary" href="/admin/socials">Manage socials</a>
 	</nav>
 
-	<section aria-labelledby="events-heading" class="section">
-		<h2 id="events-heading">Sign-up events</h2>
+	<section aria-labelledby="weeks-heading" class="section">
+		<h2 id="weeks-heading">Sign-up weeks</h2>
 
-		{#if data.events.length === 0}
-			<p class="empty-state">No sign-up events yet. Create one to get started.</p>
+		{#if data.weeks.length === 0}
+			<p class="empty-state">No sign-up weeks yet. Create one to get started.</p>
 		{:else}
 			<ul class="card-list" role="list">
-				{#each data.events as event (event.id)}
+				{#each data.weeks as week (week.id)}
 					<li class="card">
 						<div class="card-main">
-							<p class="card-title">{formatDate(event.swimDate)}</p>
-							<p class="card-sub">Swim at {formatTime(event.swimTime)}</p>
+							<p class="card-title">{weekRange(week.firstSwimDate, week.lastSwimDate)}</p>
+							<p class="card-sub">
+								{week.swimCount}
+								{week.swimCount === 1 ? 'swim' : 'swims'}
+							</p>
 						</div>
-						<p class="card-meta">Sign-ups release: {formatDateTime(event.releaseTime)}</p>
-						<a class="control card-link" href={`/admin/events/${event.id}`}>Manage</a>
+						<p class="card-meta">Sign-ups release: {formatDateTime(week.releaseTime)}</p>
+						<a class="control card-link" href={`/admin/events/${week.id}`}>Manage</a>
 					</li>
 				{/each}
 			</ul>

@@ -31,29 +31,25 @@ function identity(): ClaimIdentity {
 	return { memberId: `m-${id}`, memberDisplay: `Member ${id.slice(0, 8)}` };
 }
 
-async function seedOpenEventWithSpot(
+async function seedOpenSwimWithSpot(
 	events: EventService,
 	now: Date,
 	spotCount = 1
-): Promise<{ eventId: string; laneId: string }> {
+): Promise<{ swimId: string; laneId: string }> {
 	const swim = new Date(now.getTime() + 365 * 86_400_000);
 	const swimDate = swim.toISOString().slice(0, 10);
-	const created = await events.createEvent(
-		{
-			swimDate,
-			swimTime: '18:00',
-			releaseTime: new Date(now.getTime() - 60_000)
-		},
-		now // use the same clock for the "swim date not earlier than today" check
-	);
-	if (!created.ok) throw new Error('seed event failed: ' + JSON.stringify(created));
-	const eventId = created.eventId;
-	const replaced = await events.replaceLaneConfiguration(eventId, [
+	const week = await events.createWeek({ releaseTime: new Date(now.getTime() - 60_000) });
+	if (!week.ok) throw new Error('seed week failed: ' + JSON.stringify(week));
+	// use the same clock for the "swim date not earlier than today" check
+	const added = await events.addSwim(week.weekId, { swimDate, swimTime: '18:00' }, now);
+	if (!added.ok) throw new Error('seed swim failed: ' + JSON.stringify(added));
+	const swimId = added.swimId;
+	const replaced = await events.replaceLaneConfiguration(swimId, [
 		{ name: 'Lane A', spotCount }
 	]);
 	if (!replaced.ok) throw new Error('seed lane failed: ' + JSON.stringify(replaced));
-	const [l] = await db.select({ id: lane.id }).from(lane).where(eq(lane.eventId, eventId));
-	return { eventId, laneId: l.id };
+	const [l] = await db.select({ id: lane.id }).from(lane).where(eq(lane.swimId, swimId));
+	return { swimId, laneId: l.id };
 }
 
 describe.skipIf(!hasRealDb)('ClaimService expiry (real PostgreSQL)', () => {
@@ -80,22 +76,22 @@ describe.skipIf(!hasRealDb)('ClaimService expiry (real PostgreSQL)', () => {
 				async (pastMs) => {
 					await truncateAll(sql);
 					const claimNow = new Date(Date.UTC(2025, 2, 10, 8, 0, 0));
-					const { eventId, laneId } = await seedOpenEventWithSpot(events, claimNow, 1);
+					const { swimId, laneId } = await seedOpenSwimWithSpot(events, claimNow, 1);
 
 					// Reserve the only spot.
-					const first = await claims.fastClaim(eventId, laneId, identity(), claimNow);
+					const first = await claims.fastClaim(swimId, laneId, identity(), claimNow);
 					expect(first.ok).toBe(true);
 					if (!first.ok) return;
 
 					// At claim time the lane is full.
-					const availNow = await claims.availability(eventId, claimNow);
+					const availNow = await claims.availability(swimId, claimNow);
 					expect(availNow.find((l) => l.laneId === laneId)!.available).toBe(0);
 
 					// Observation time is at/after expiry (expires_at = claimNow + 3 min).
 					const later = new Date(first.expiresAt.getTime() + pastMs);
 
 					// (a) Availability treats the expired reservation as free.
-					const availLater = await claims.availability(eventId, later);
+					const availLater = await claims.availability(swimId, later);
 					expect(availLater.find((l) => l.laneId === laneId)!.available).toBe(1);
 
 					// (b) The sweep releases the original expired reservation (run it
@@ -111,7 +107,7 @@ describe.skipIf(!hasRealDb)('ClaimService expiry (real PostgreSQL)', () => {
 
 					// (c) The spot is reclaimable: a fresh claim on the now-free spot
 					// succeeds and lands on the SAME spot.
-					const second = await claims.fastClaim(eventId, laneId, identity(), later);
+					const second = await claims.fastClaim(swimId, laneId, identity(), later);
 					expect(second.ok).toBe(true);
 					if (!second.ok) return;
 					expect(second.spotId).toBe(first.spotId);
@@ -127,15 +123,15 @@ describe.skipIf(!hasRealDb)('ClaimService expiry (real PostgreSQL)', () => {
 	it('Req 4.4: expired spot is reclaimable without any sweep', async () => {
 		await truncateAll(sql);
 		const claimNow = new Date(Date.UTC(2025, 6, 4, 10, 0, 0));
-		const { eventId, laneId } = await seedOpenEventWithSpot(events, claimNow, 1);
+		const { swimId, laneId } = await seedOpenSwimWithSpot(events, claimNow, 1);
 
-		const first = await claims.fastClaim(eventId, laneId, identity(), claimNow);
+		const first = await claims.fastClaim(swimId, laneId, identity(), claimNow);
 		expect(first.ok).toBe(true);
 		if (!first.ok) return;
 
 		// Just past expiry, no sweep invoked.
 		const later = new Date(first.expiresAt.getTime() + 1);
-		const second = await claims.fastClaim(eventId, laneId, identity(), later);
+		const second = await claims.fastClaim(swimId, laneId, identity(), later);
 		expect(second.ok).toBe(true);
 		if (!second.ok) return;
 		expect(second.spotId).toBe(first.spotId);
@@ -146,7 +142,7 @@ describe.skipIf(!hasRealDb)('ClaimService expiry (real PostgreSQL)', () => {
 			.from(claim)
 			.where(eq(claim.id, first.claimId));
 		expect(stale.status).toBe('released');
-		const avail = await claims.availability(eventId, later);
+		const avail = await claims.availability(swimId, later);
 		expect(avail.find((l) => l.laneId === laneId)!.available).toBe(0);
 	});
 
@@ -155,10 +151,10 @@ describe.skipIf(!hasRealDb)('ClaimService expiry (real PostgreSQL)', () => {
 	it('Req 4.5: sweep returns the expiry message and released claim ids', async () => {
 		await truncateAll(sql);
 		const claimNow = new Date(Date.UTC(2025, 2, 10, 8, 0, 0));
-		const { eventId, laneId } = await seedOpenEventWithSpot(events, claimNow, 2);
+		const { swimId, laneId } = await seedOpenSwimWithSpot(events, claimNow, 2);
 
-		const a = await claims.fastClaim(eventId, laneId, identity(), claimNow);
-		const b = await claims.fastClaim(eventId, laneId, identity(), claimNow);
+		const a = await claims.fastClaim(swimId, laneId, identity(), claimNow);
+		const b = await claims.fastClaim(swimId, laneId, identity(), claimNow);
 		expect(a.ok && b.ok).toBe(true);
 		if (!a.ok || !b.ok) return;
 

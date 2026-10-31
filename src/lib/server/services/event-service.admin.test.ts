@@ -1,6 +1,6 @@
 // src/lib/server/services/event-service.admin.test.ts
 //
-// Task 5.8 — property test for EventService.getEventForAdmin.
+// Task 5.8 — property test for EventService.getWeekForAdmin.
 //
 // Feature: lane-signups
 //   Property 8: Admin view maps every occupied spot to its claimant
@@ -19,19 +19,17 @@ import { hasRealDb, rebuildSchema, skipReason, truncateAll } from './test-db';
 
 const NUM_RUNS = 100;
 
-async function seedEvent(service: EventService): Promise<string> {
+async function seedWeek(service: EventService): Promise<{ weekId: string; swimId: string }> {
 	const now = new Date();
 	const swimDate = new Date(now.getTime() + 30 * 86_400_000).toISOString().slice(0, 10);
-	const res = await service.createEvent({
-		swimDate,
-		swimTime: '18:00',
-		releaseTime: new Date(`${swimDate}T10:00:00Z`)
-	});
-	if (!res.ok) throw new Error('seed event failed');
-	return res.eventId;
+	const week = await service.createWeek({ releaseTime: new Date(`${swimDate}T10:00:00Z`) });
+	if (!week.ok) throw new Error('seed week failed');
+	const added = await service.addSwim(week.weekId, { swimDate, swimTime: '18:00' }, now);
+	if (!added.ok) throw new Error('seed swim failed');
+	return { weekId: week.weekId, swimId: added.swimId };
 }
 
-describe.skipIf(!hasRealDb)('EventService.getEventForAdmin (real PostgreSQL)', () => {
+describe.skipIf(!hasRealDb)('EventService.getWeekForAdmin (real PostgreSQL)', () => {
 	let sql: postgres.Sql;
 	const service = new EventService();
 
@@ -65,12 +63,12 @@ describe.skipIf(!hasRealDb)('EventService.getEventForAdmin (real PostgreSQL)', (
 				),
 				async (plans) => {
 					await truncateAll(sql);
-					const eventId = await seedEvent(service);
+					const { weekId, swimId } = await seedWeek(service);
 
 					const lanes = await db
 						.select({ id: lane.id, name: lane.name })
 						.from(lane)
-						.where(eq(lane.eventId, eventId));
+						.where(eq(lane.swimId, swimId));
 
 					const now = new Date();
 					const future = new Date(now.getTime() + 60_000);
@@ -97,7 +95,7 @@ describe.skipIf(!hasRealDb)('EventService.getEventForAdmin (real PostgreSQL)', (
 							if (plan === 'confirmed') {
 								await db.insert(claim).values({
 									spotId,
-									signupEventId: eventId,
+									swimId,
 									status: 'confirmed',
 									memberId: `m-${randomUUID()}`,
 									memberDisplay: display,
@@ -107,7 +105,7 @@ describe.skipIf(!hasRealDb)('EventService.getEventForAdmin (real PostgreSQL)', (
 							} else if (plan === 'reserved') {
 								await db.insert(claim).values({
 									spotId,
-									signupEventId: eventId,
+									swimId,
 									status: 'reserved',
 									memberId: `m-${randomUUID()}`,
 									memberDisplay: display,
@@ -119,7 +117,7 @@ describe.skipIf(!hasRealDb)('EventService.getEventForAdmin (real PostgreSQL)', (
 								// expired reserved — NOT active, spot shows available.
 								await db.insert(claim).values({
 									spotId,
-									signupEventId: eventId,
+									swimId,
 									status: 'reserved',
 									memberId: `m-${randomUUID()}`,
 									memberDisplay: display,
@@ -131,12 +129,14 @@ describe.skipIf(!hasRealDb)('EventService.getEventForAdmin (real PostgreSQL)', (
 						}
 					}
 
-					const view = await service.getEventForAdmin(eventId, now);
+					const view = await service.getWeekForAdmin(weekId, now);
 					expect(view.ok).toBe(true);
 					if (!view.ok) return;
 
+					// The week has exactly the one seeded swim; assert its spot mapping.
+					expect(view.swims).toHaveLength(1);
 					let totalSpots = 0;
-					for (const laneView of view.lanes) {
+					for (const laneView of view.swims[0].lanes) {
 						for (const s of laneView.spots) {
 							totalSpots++;
 							expect(expected.has(s.spotId)).toBe(true);
@@ -151,7 +151,7 @@ describe.skipIf(!hasRealDb)('EventService.getEventForAdmin (real PostgreSQL)', (
 	});
 });
 
-describe.skipIf(hasRealDb)('EventService.getEventForAdmin (no database configured)', () => {
+describe.skipIf(hasRealDb)('EventService.getWeekForAdmin (no database configured)', () => {
 	it('skips DB-backed tests when no real database is configured', () => {
 		expect(hasRealDb).toBe(false);
 		console.info(skipReason);

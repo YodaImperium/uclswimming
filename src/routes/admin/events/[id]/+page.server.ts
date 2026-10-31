@@ -1,46 +1,52 @@
 // src/routes/admin/events/[id]/+page.server.ts
 //
-// Event management page (Task 13, Req 6.5). Thin adapter over
-// EventService.getEventForAdmin: loads the event with every lane and spot, each
-// occupied spot carrying the claimant's display identity. An unknown id throws
-// a 404 (rendered by +error.svelte). Server-only (imports a server service).
+// Week management page (Task 4/5, Req 6.5). Thin adapter over
+// EventService.getWeekForAdmin: loads the week with every swim, and for each
+// swim every lane and spot (each occupied spot carrying the claimant's display
+// identity). An unknown id throws a 404 (rendered by +error.svelte).
+//
+// Actions:
+//   - addSwim / removeSwim: manage the swims in this week (Req 1/2).
+//   - deleteWeek: delete the whole week (cascades swims/lanes/spots/claims).
+//   - removeClaim / addManualClaim / moveClaim: per-swim sign-up management;
+//     each carries a hidden `swimId` identifying which swim it targets.
+// Server-only (imports server services) and every action authorizes first.
 
 import { error, fail, redirect } from '@sveltejs/kit';
 import { requireAdmin } from '../../../../lib/server/auth';
 import {
 	EventService,
-	type AdminLaneView,
+	type AdminSwimView,
 	type FieldError
 } from '../../../../lib/server/services/event-service';
 import { ClaimService } from '../../../../lib/server/services/claim-service';
 import type { Actions, PageServerLoad } from './$types';
 
-interface AdminEventPageData {
-	event: { id: string; swimDate: string; swimTime: string; releaseTime: Date };
-	lanes: AdminLaneView[];
+interface AdminWeekPageData {
+	week: { id: string; releaseTime: Date };
+	swims: AdminSwimView[];
 }
 
 export const load: PageServerLoad = async ({
 	params,
 	locals,
 	url
-}): Promise<AdminEventPageData> => {
+}): Promise<AdminWeekPageData> => {
 	// Req 14.5: this view reveals the claimant identity for each occupied spot —
 	// authorize the administrator before loading it.
 	requireAdmin(locals, url.pathname + url.search);
-	const result = await new EventService().getEventForAdmin(params.id);
+	const result = await new EventService().getWeekForAdmin(params.id);
 
 	if (!result.ok) {
-		throw error(404, 'This sign-up event could not be found.');
+		throw error(404, 'This sign-up week could not be found.');
 	}
 
-	return { event: result.event, lanes: result.lanes };
+	return { week: result.week, swims: result.swims };
 };
 
 /**
- * Build a per-field error map from the service's FieldError[], mirroring the
- * sibling lanes action's `toFieldErrorMap` convention (first message per field
- * wins) so the view keys messages by field name.
+ * Build a per-field error map from the service's FieldError[] (first message per
+ * field wins) so the view keys messages by field name.
  */
 function toFieldErrorMap(fieldErrors: FieldError[]): Record<string, string> {
 	const map: Record<string, string> = {};
@@ -51,95 +57,127 @@ function toFieldErrorMap(fieldErrors: FieldError[]): Record<string, string> {
 }
 
 export const actions: Actions = {
-	// Admin Req 2 — release an active claim. Reads `claimId`, calls
-	// ClaimService.removeClaim, translates the discriminated result.
-	removeClaim: async ({ request, params, locals, url }) => {
-		// Req 1.1–1.3 / 14.x: authorize before mutating (fail-closed, identical to
-		// the lanes action — requireAdmin 303-redirects with no session, 403s a
-		// non-admin).
+	// Req 1/2 — add a swim (a dated session) to this week; auto-seeds the default
+	// lanes. Reads `swimDate` + `swimTime`, calls EventService.addSwim, surfacing
+	// the date/release validation errors while retaining the entered values.
+	addSwim: async ({ request, params, locals, url }) => {
 		requireAdmin(locals, url.pathname + url.search);
 		const form = await request.formData();
+		const swimDate = String(form.get('swimDate') ?? '');
+		const swimTime = String(form.get('swimTime') ?? '');
+
+		const result = await new EventService().addSwim(params.id, { swimDate, swimTime });
+
+		if (!result.ok) {
+			if (result.error === 'not_found') {
+				throw error(404, 'This sign-up week could not be found.');
+			}
+			// validation — re-render retaining the submitted values.
+			return fail(400, {
+				action: 'addSwim',
+				error: 'validation',
+				fieldErrors: toFieldErrorMap(result.fieldErrors),
+				values: { swimDate, swimTime }
+			});
+		}
+
+		redirect(303, `/admin/events/${params.id}`);
+	},
+
+	// Remove a swim from this week (cascades its lanes, spots, and claims).
+	removeSwim: async ({ request, params, locals, url }) => {
+		requireAdmin(locals, url.pathname + url.search);
+		const form = await request.formData();
+		const swimId = String(form.get('swimId') ?? '');
+
+		const result = await new EventService().removeSwim(params.id, swimId);
+
+		if (!result.ok) {
+			throw error(404, 'This swim could not be found.');
+		}
+
+		redirect(303, `/admin/events/${params.id}`);
+	},
+
+	// Admin Req 2 — release an active claim. Reads `swimId` + `claimId`.
+	removeClaim: async ({ request, params, locals, url }) => {
+		requireAdmin(locals, url.pathname + url.search);
+		const form = await request.formData();
+		const swimId = String(form.get('swimId') ?? '');
 		const claimId = String(form.get('claimId') ?? '');
 
-		const result = await new ClaimService().removeClaim(params.id, claimId);
+		const result = await new ClaimService().removeClaim(swimId, claimId);
 
 		if (!result.ok) {
 			if (result.error === 'not_found') {
 				throw error(404, 'This claim could not be found.');
 			}
-			// not_active (Admin Req 2.5) — a conflict with the claim's current state.
 			return fail(409, { error: result.error, message: result.message });
 		}
 
-		// Admin Req 2.1 — released; back to the event page.
 		redirect(303, `/admin/events/${params.id}`);
 	},
 
-	// Admin Req 3 — manually add a confirmed claim to a lane. Reads `laneId` and
-	// `displayName`, calls ClaimService.addManualClaim, translates the result.
+	// Admin Req 3 — manually add a confirmed claim to a lane. Reads `swimId`,
+	// `laneId`, and `displayName`.
 	addManualClaim: async ({ request, params, locals, url }) => {
 		requireAdmin(locals, url.pathname + url.search);
 		const form = await request.formData();
+		const swimId = String(form.get('swimId') ?? '');
 		const laneId = String(form.get('laneId') ?? '');
 		const displayName = String(form.get('displayName') ?? '');
 
-		const result = await new ClaimService().addManualClaim(params.id, laneId, displayName);
+		const result = await new ClaimService().addManualClaim(swimId, laneId, displayName);
 
 		if (!result.ok) {
 			if (result.error === 'not_found') {
 				throw error(404, 'This lane could not be found.');
 			}
 			if (result.error === 'validation') {
-				// Admin Req 3.4 — reject and re-render retaining the submitted name.
 				return fail(400, {
 					error: 'validation',
 					fieldErrors: toFieldErrorMap(result.fieldErrors),
 					displayName
 				});
 			}
-			// lane_full / already_claimed / spot_taken (Admin Req 3.6, 3.7, 5.1).
 			return fail(409, { error: result.error, message: result.message });
 		}
 
-		// Admin Req 3.1 — added; back to the event page.
 		redirect(303, `/admin/events/${params.id}`);
 	},
 
-	// Admin Req 4 — move an active claim to a free spot in a target lane. Reads
-	// `claimId` and `targetLaneId`, calls ClaimService.moveClaim.
+	// Admin Req 4 — move an active claim to a free spot in a target lane of the
+	// SAME swim. Reads `swimId`, `claimId`, and `targetLaneId`.
 	moveClaim: async ({ request, params, locals, url }) => {
 		requireAdmin(locals, url.pathname + url.search);
 		const form = await request.formData();
+		const swimId = String(form.get('swimId') ?? '');
 		const claimId = String(form.get('claimId') ?? '');
 		const targetLaneId = String(form.get('targetLaneId') ?? '');
 
-		const result = await new ClaimService().moveClaim(params.id, claimId, targetLaneId);
+		const result = await new ClaimService().moveClaim(swimId, claimId, targetLaneId);
 
 		if (!result.ok) {
 			if (result.error === 'not_found') {
 				throw error(404, 'This claim or lane could not be found.');
 			}
-			// lane_full / not_active / spot_taken (Admin Req 4.3, 4.5, 4.7).
 			return fail(409, { error: result.error, message: result.message });
 		}
 
-		// Admin Req 4.1 — moved; back to the event page.
 		redirect(303, `/admin/events/${params.id}`);
 	},
 
-	// Delete the entire event. The DB schema cascades, so this removes all the
-	// event's lanes, spots, claims, and its share link. Authorize before
-	// mutating (fail-closed, identical to the sibling actions).
-	deleteEvent: async ({ params, locals, url }) => {
+	// Delete the entire week. The DB schema cascades, so this removes all the
+	// week's swims, lanes, spots, claims, and its share link.
+	deleteWeek: async ({ params, locals, url }) => {
 		requireAdmin(locals, url.pathname + url.search);
 
-		const result = await new EventService().deleteEvent(params.id);
+		const result = await new EventService().deleteWeek(params.id);
 
 		if (!result.ok) {
-			throw error(404, 'This sign-up event could not be found.');
+			throw error(404, 'This sign-up week could not be found.');
 		}
 
-		// The event no longer exists — return to the admin index.
 		redirect(303, '/admin');
 	}
 };

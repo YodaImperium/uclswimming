@@ -2,7 +2,7 @@
 //
 // Task 18.3 — the one-active-claim-per-member-per-event invariant (Requirement
 // 13), against REAL PostgreSQL (not a mock). The guarantee depends on the
-// `one_active_claim_per_member_per_event` partial unique index plus the
+// `one_active_claim_per_swim_per_member` partial unique index plus the
 // confirm-time transaction, so these MUST run with genuinely overlapping
 // transactions on a real database.
 //
@@ -73,32 +73,31 @@ describe.skipIf(!hasRealDb)('ClaimService one-per-event invariant (real PostgreS
 	 * are available for every attempt — so the ONLY thing that can reject a second
 	 * claim is the per-member rule, not a lack of spots.
 	 */
-	async function seedOpenEvent(
+	async function seedOpenSwim(
 		spotCount: number
-	): Promise<{ eventId: string; laneId: string }> {
+	): Promise<{ swimId: string; laneId: string }> {
 		const now = new Date();
 		const swim = new Date(now.getTime() + 365 * 86_400_000);
 		const swimDate = swim.toISOString().slice(0, 10);
-		const created = await events.createEvent(
-			{ swimDate, swimTime: '18:00', releaseTime: new Date(now.getTime() - 60_000) },
-			now
-		);
-		if (!created.ok) throw new Error('seed event failed: ' + JSON.stringify(created));
-		const eventId = created.eventId;
-		const replaced = await events.replaceLaneConfiguration(eventId, [
+		const week = await events.createWeek({ releaseTime: new Date(now.getTime() - 60_000) });
+	if (!week.ok) throw new Error("seed week failed: " + JSON.stringify(week));
+	const added = await events.addSwim(week.weekId, { swimDate, swimTime: '18:00' }, now);
+	if (!added.ok) throw new Error("seed swim failed: " + JSON.stringify(added));
+	const swimId = added.swimId;
+		const replaced = await events.replaceLaneConfiguration(swimId, [
 			{ name: 'Lane A', spotCount }
 		]);
 		if (!replaced.ok) throw new Error('seed lane failed');
-		const [l] = await poolClient`select id from lane where event_id = ${eventId}`;
-		return { eventId, laneId: (l as { id: string }).id };
+		const [l] = await poolClient`select id from lane where swim_id = ${swimId}`;
+		return { swimId, laneId: (l as { id: string }).id };
 	}
 
 	/** Count ACTIVE claims (reserved-unexpired or confirmed) for a member in an event. */
-	async function activeMemberClaims(eventId: string, memberId: string, now: Date): Promise<number> {
+	async function activeMemberClaims(swimId: string, memberId: string, now: Date): Promise<number> {
 		const rows = await poolClient<{ n: number }[]>`
 			select count(*)::int as n
 			from claim
-			where signup_event_id = ${eventId}
+			where swim_id = ${swimId}
 			  and member_id = ${memberId}
 			  and status in ('reserved','confirmed')
 			  and not (status = 'reserved' and expires_at <= ${now.toISOString()}::timestamptz)
@@ -117,12 +116,12 @@ describe.skipIf(!hasRealDb)('ClaimService one-per-event invariant (real PostgreS
 				await truncateAll(sql);
 				const now = new Date();
 				// Plenty of spots so spot scarcity can never be the reason for rejection.
-				const { eventId, laneId } = await seedOpenEvent(k + 2);
+				const { swimId, laneId } = await seedOpenSwim(k + 2);
 				const identity = memberIdentity();
 
 				// Fire k claims GENUINELY concurrently for the SAME member identity.
 				const attempts = Array.from({ length: k }, () =>
-					claims.fastClaim(eventId, laneId, identity, now)
+					claims.fastClaim(swimId, laneId, identity, now)
 				);
 				const results = await Promise.all(attempts);
 
@@ -139,7 +138,7 @@ describe.skipIf(!hasRealDb)('ClaimService one-per-event invariant (real PostgreS
 				}
 
 				// The member holds exactly one active claim in the event.
-				expect(await activeMemberClaims(eventId, identity.memberId, now)).toBe(1);
+				expect(await activeMemberClaims(swimId, identity.memberId, now)).toBe(1);
 			}),
 			{ numRuns: NUM_RUNS }
 		);
@@ -154,14 +153,14 @@ describe.skipIf(!hasRealDb)('ClaimService one-per-event invariant (real PostgreS
 			fc.asyncProperty(fc.integer({ min: 2, max: 6 }), async (spots) => {
 				await truncateAll(sql);
 				const now = new Date();
-				const { eventId, laneId } = await seedOpenEvent(spots);
+				const { swimId, laneId } = await seedOpenSwim(spots);
 				const identity = memberIdentity();
 
-				const first = await claims.fastClaim(eventId, laneId, identity, now);
+				const first = await claims.fastClaim(swimId, laneId, identity, now);
 				expect(first.ok).toBe(true);
 				if (!first.ok) return;
 
-				const second = await claims.fastClaim(eventId, laneId, identity, now);
+				const second = await claims.fastClaim(swimId, laneId, identity, now);
 				expect(second.ok).toBe(false);
 				if (second.ok) return;
 				expect(second.error).toBe('already_claimed');
@@ -172,7 +171,7 @@ describe.skipIf(!hasRealDb)('ClaimService one-per-event invariant (real PostgreS
 				`;
 				expect(row.status).toBe('reserved');
 				// Exactly one active claim for the member.
-				expect(await activeMemberClaims(eventId, identity.memberId, now)).toBe(1);
+				expect(await activeMemberClaims(swimId, identity.memberId, now)).toBe(1);
 			}),
 			{ numRuns: NUM_RUNS }
 		);
@@ -188,21 +187,21 @@ describe.skipIf(!hasRealDb)('ClaimService one-per-event invariant (real PostgreS
 			fc.asyncProperty(fc.integer({ min: 2, max: 6 }), async (spots) => {
 				await truncateAll(sql);
 				const now = new Date();
-				const { eventId, laneId } = await seedOpenEvent(spots);
+				const { swimId, laneId } = await seedOpenSwim(spots);
 
 				const member = memberIdentity();
 				const principal = principalFrom(member);
 
 				// M's existing active claim: reserve with M's real identity, then confirm
 				// so it is a 'confirmed' active claim bound to M.
-				const existing = await claims.fastClaim(eventId, laneId, member, now);
+				const existing = await claims.fastClaim(swimId, laneId, member, now);
 				expect(existing.ok).toBe(true);
 				if (!existing.ok) return;
 				const confirmedExisting = await claims.confirmClaim(existing.claimId, principal, now);
 				expect(confirmedExisting.ok).toBe(true);
 
 				// A SECOND provisional fast-claim (random member id, pre-auth).
-				const provisional = await claims.fastClaim(eventId, laneId, memberIdentity(), now);
+				const provisional = await claims.fastClaim(swimId, laneId, memberIdentity(), now);
 				expect(provisional.ok).toBe(true);
 				if (!provisional.ok) return;
 
@@ -224,7 +223,7 @@ describe.skipIf(!hasRealDb)('ClaimService one-per-event invariant (real PostgreS
 					select status from claim where id = ${existing.claimId}
 				`;
 				expect(first.status).toBe('confirmed');
-				expect(await activeMemberClaims(eventId, member.memberId, now)).toBe(1);
+				expect(await activeMemberClaims(swimId, member.memberId, now)).toBe(1);
 			}),
 			{ numRuns: NUM_RUNS }
 		);
@@ -241,10 +240,10 @@ describe.skipIf(!hasRealDb)('ClaimService one-per-event invariant (real PostgreS
 				async (spots, viaExpiry) => {
 					await truncateAll(sql);
 					const now = new Date();
-					const { eventId, laneId } = await seedOpenEvent(spots);
+					const { swimId, laneId } = await seedOpenSwim(spots);
 					const identity = memberIdentity();
 
-					const first = await claims.fastClaim(eventId, laneId, identity, now);
+					const first = await claims.fastClaim(swimId, laneId, identity, now);
 					expect(first.ok).toBe(true);
 					if (!first.ok) return;
 
@@ -259,12 +258,12 @@ describe.skipIf(!hasRealDb)('ClaimService one-per-event invariant (real PostgreS
 					}
 
 					// The member is now free to claim again in the same event.
-					const second = await claims.fastClaim(eventId, laneId, identity, claimClock);
+					const second = await claims.fastClaim(swimId, laneId, identity, claimClock);
 					expect(second.ok).toBe(true);
 					if (!second.ok) return;
 
 					// Exactly one active claim for the member at the claim clock.
-					expect(await activeMemberClaims(eventId, identity.memberId, claimClock)).toBe(1);
+					expect(await activeMemberClaims(swimId, identity.memberId, claimClock)).toBe(1);
 				}
 			),
 			{ numRuns: NUM_RUNS }

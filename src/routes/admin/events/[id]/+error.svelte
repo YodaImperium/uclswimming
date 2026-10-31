@@ -1,7 +1,7 @@
 <!--
-	Not-found presentation for an unknown event id in the admin management
-	subtree (Task 13, Req 6.5). `load` throws error(404, ...) when
-	getEventForAdmin returns not_found; SvelteKit renders this for the subtree.
+	Not-found presentation for an unknown week id in the admin management
+	subtree (Req 6.5). `load` throws error(404, ...) when getWeekForAdmin
+	returns not_found; SvelteKit renders this for the subtree.
 	Mobile-first (Req 9.1) and theme tokens only (Req 10.3 — no hex/font literals).
 -->
 <script lang="ts">

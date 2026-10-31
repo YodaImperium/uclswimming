@@ -19,25 +19,23 @@ import { hasRealDb, rebuildSchema, skipReason, truncateAll } from './test-db';
 
 const NUM_RUNS = 100;
 
-/** Create a bare valid event and return its id. */
-async function seedEvent(service: EventService): Promise<string> {
+/** Create a bare valid week with one swim and return the swim id. */
+async function seedSwim(service: EventService): Promise<string> {
 	const now = new Date();
 	const swimDate = new Date(now.getTime() + 30 * 86_400_000).toISOString().slice(0, 10);
-	const res = await service.createEvent({
-		swimDate,
-		swimTime: '18:00',
-		releaseTime: new Date(`${swimDate}T10:00:00Z`)
-	});
-	if (!res.ok) throw new Error('seed event failed');
-	return res.eventId;
+	const week = await service.createWeek({ releaseTime: new Date(`${swimDate}T10:00:00Z`) });
+	if (!week.ok) throw new Error('seed week failed');
+	const added = await service.addSwim(week.weekId, { swimDate, swimTime: '18:00' }, now);
+	if (!added.ok) throw new Error('seed swim failed');
+	return added.swimId;
 }
 
 /** Read the persisted lane configuration (name + spot count + actual spot rows). */
-async function readConfig(eventId: string) {
+async function readConfig(swimId: string) {
 	const lanes = await db
 		.select({ id: lane.id, name: lane.name, spotCount: lane.spotCount })
 		.from(lane)
-		.where(eq(lane.eventId, eventId));
+		.where(eq(lane.swimId, swimId));
 	const result = [] as { name: string; spotCount: number; spotRows: number }[];
 	for (const l of lanes) {
 		const spots = await db.select({ id: spot.id }).from(spot).where(eq(spot.laneId, l.id));
@@ -80,19 +78,19 @@ describe.skipIf(!hasRealDb)('EventService.replaceLaneConfiguration (real Postgre
 		await fc.assert(
 			fc.asyncProperty(validConfigArb, validConfigArb, async (first, second) => {
 				await truncateAll(sql);
-				const eventId = await seedEvent(service);
+				const swimId = await seedSwim(service);
 
-				const r1 = await service.replaceLaneConfiguration(eventId, first);
+				const r1 = await service.replaceLaneConfiguration(swimId, first);
 				expect(r1.ok).toBe(true);
 
-				const after1 = await readConfig(eventId);
+				const after1 = await readConfig(swimId);
 				expect(after1).toHaveLength(first.length);
 
 				// Replace with the second config; nothing of the first should remain.
-				const r2 = await service.replaceLaneConfiguration(eventId, second);
+				const r2 = await service.replaceLaneConfiguration(swimId, second);
 				expect(r2.ok).toBe(true);
 
-				const after2 = await readConfig(eventId);
+				const after2 = await readConfig(swimId);
 				const expected = second
 					.map((l) => ({
 						name: l.name.trim(),
@@ -150,15 +148,15 @@ describe.skipIf(!hasRealDb)('EventService.replaceLaneConfiguration (real Postgre
 		await fc.assert(
 			fc.asyncProperty(validConfigArb, invalidCaseArb, async (baseline, invalid) => {
 				await truncateAll(sql);
-				const eventId = await seedEvent(service);
+				const swimId = await seedSwim(service);
 
 				// Persist a known-good baseline first.
-				const r1 = await service.replaceLaneConfiguration(eventId, baseline);
+				const r1 = await service.replaceLaneConfiguration(swimId, baseline);
 				expect(r1.ok).toBe(true);
-				const before = await readConfig(eventId);
+				const before = await readConfig(swimId);
 
 				// Attempt the invalid replace.
-				const r2 = await service.replaceLaneConfiguration(eventId, invalid.lanes);
+				const r2 = await service.replaceLaneConfiguration(swimId, invalid.lanes);
 				expect(r2.ok).toBe(false);
 				if (r2.ok) return;
 				expect(r2.error).toBe('validation');
@@ -166,7 +164,7 @@ describe.skipIf(!hasRealDb)('EventService.replaceLaneConfiguration (real Postgre
 				expect(r2.fieldErrors.some((e) => e.field === invalid.field)).toBe(true);
 
 				// The baseline configuration must be unchanged.
-				const after = await readConfig(eventId);
+				const after = await readConfig(swimId);
 				expect(after).toEqual(before);
 			}),
 			{ numRuns: NUM_RUNS }
