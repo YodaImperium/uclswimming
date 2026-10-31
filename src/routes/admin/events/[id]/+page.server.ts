@@ -81,7 +81,9 @@ export const actions: Actions = {
 			});
 		}
 
-		redirect(303, `/admin/events/${params.id}`);
+		// No redirect: with `use:enhance` SvelteKit re-runs load in place, so the
+		// admin keeps their scroll position and drag-and-drop context.
+		return { ok: true, action: 'addSwim' as const };
 	},
 
 	// Remove a swim from this week (cascades its lanes, spots, and claims).
@@ -96,7 +98,7 @@ export const actions: Actions = {
 			throw error(404, 'This swim could not be found.');
 		}
 
-		redirect(303, `/admin/events/${params.id}`);
+		return { ok: true, action: 'removeSwim' as const };
 	},
 
 	// Admin Req 2 — release an active claim. Reads `swimId` + `claimId`.
@@ -115,7 +117,7 @@ export const actions: Actions = {
 			return fail(409, { error: result.error, message: result.message });
 		}
 
-		redirect(303, `/admin/events/${params.id}`);
+		return { ok: true, action: 'removeClaim' as const };
 	},
 
 	// Admin Req 3 — manually add a confirmed claim to a lane. Reads `swimId`,
@@ -143,7 +145,7 @@ export const actions: Actions = {
 			return fail(409, { error: result.error, message: result.message });
 		}
 
-		redirect(303, `/admin/events/${params.id}`);
+		return { ok: true, action: 'addManualClaim' as const };
 	},
 
 	// Admin Req 4 — move an active claim to a free spot in a target lane of the
@@ -164,7 +166,7 @@ export const actions: Actions = {
 			return fail(409, { error: result.error, message: result.message });
 		}
 
-		redirect(303, `/admin/events/${params.id}`);
+		return { ok: true, action: 'moveClaim' as const };
 	},
 
 	// Delete the entire week. The DB schema cascades, so this removes all the
