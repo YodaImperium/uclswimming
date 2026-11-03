@@ -17,6 +17,7 @@
 <script lang="ts">
 	import type { ActionData, PageData } from './$types';
 	import LaneCard from '#lib/components/LaneCard.svelte';
+	import Toast from '#lib/components/Toast.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -137,46 +138,42 @@
 		</div>
 	</header>
 
-	<!-- Status panels -->
+	<!-- Status toasts (fly in, auto-dismiss; the reserved one stays until acted on) -->
 	{#if alreadyClaimed && form && 'message' in form}
-		<p class="banner banner-error" role="alert">{form.message}</p>
+		<Toast variant="error" title={String(form.message)} role="alert" />
 	{/if}
 
 	{#if released}
-		<section class="banner banner-success" aria-live="polite">
-			<h2 class="banner-title">Spot cancelled</h2>
-			<p class="banner-sub">Your spot has been released and is now available again.</p>
-		</section>
+		<Toast variant="success" title="Spot cancelled">
+			Your spot has been released and is now available again.
+		</Toast>
 	{/if}
 
 	{#if confirmed}
-		<section class="banner banner-success" aria-live="polite">
-			<h2 class="banner-title">You're in!</h2>
-			<p class="banner-sub">Your spot is confirmed under your account.</p>
-		</section>
+		<Toast variant="success" title="You're in!">
+			Your spot is confirmed under your account.
+		</Toast>
 	{:else if claimed}
-		<section class="banner banner-reserved" aria-live="polite">
-			{#if expired}
-				<h2 class="banner-title banner-expired">Reservation expired</h2>
-				<p class="banner-sub banner-expired-text">{EXPIRY_MESSAGE}</p>
+		{#if expired}
+			<Toast variant="error" title="Reservation expired" role="alert" duration={0}>
+				{EXPIRY_MESSAGE}
 				<a class="btn-primary" href="/e/{data.token}">Try again</a>
-			{:else}
-				<h2 class="banner-title">Spot reserved!</h2>
-				<p class="banner-sub">
-					Authenticate within <strong>{countdown}</strong> to keep your spot.
-				</p>
+			</Toast>
+		{:else}
+			<Toast variant="warning" title="Spot reserved!" duration={0}>
+				Authenticate within <strong>{countdown}</strong> to keep your spot.
 				<div class="countdown" role="timer" aria-label="Time remaining to authenticate">
 					{countdown}
 				</div>
 				<a class="btn-primary" href="/auth/login?returnTo=/e/{data.token}">
 					Authenticate to keep my spot
 				</a>
-			{/if}
-		</section>
+			</Toast>
+		{/if}
 	{/if}
 
 	{#if form && 'message' in form && !claimed && form.error === 'not_open'}
-		<p class="banner banner-error" role="alert">{form.message}</p>
+		<Toast variant="error" title={String(form.message)} role="alert" />
 	{/if}
 
 	<!-- The week, one row per swim (chronological) -->
@@ -277,60 +274,7 @@
 		color: var(--color-accent-alt);
 	}
 
-	/* Banners (reserved / confirmed / error) */
-	.banner {
-		border-radius: 0.75rem;
-		padding: 1.25rem;
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-		align-items: flex-start;
-	}
-
-	.banner-success {
-		background-color: var(--color-surface);
-		border: 1px solid var(--color-header-border);
-		border-left: 4px solid var(--color-accent);
-	}
-
-	.banner-reserved {
-		background-color: var(--color-surface);
-		border: 1px solid var(--color-header-border);
-		border-left: 4px solid var(--color-mistral-primary);
-	}
-
-	.banner-error {
-		background-color: var(--color-surface);
-		border: 1px solid var(--color-header-border);
-		border-left: 4px solid var(--color-danger);
-		color: var(--color-danger);
-		font-weight: 600;
-		font-size: 0.9375rem;
-		margin: 0;
-	}
-
-	.banner-title {
-		margin: 0;
-		font-size: 1.25rem;
-		font-weight: 700;
-		color: var(--color-ink);
-		letter-spacing: -0.01em;
-	}
-
-	.banner-expired {
-		color: var(--color-danger);
-	}
-
-	.banner-sub {
-		margin: 0;
-		font-size: 0.9375rem;
-		color: var(--color-nav-text);
-	}
-
-	.banner-expired-text {
-		color: var(--color-danger);
-	}
-
+	/* Countdown inside the "spot reserved" toast. */
 	.countdown {
 		font-size: 2.5rem;
 		font-weight: 700;
