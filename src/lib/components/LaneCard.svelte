@@ -42,7 +42,7 @@
 	const signedUpElsewhere = $derived(signedUpLaneId !== null && !isMyLane);
 </script>
 
-<article class="lane-card" class:lane-full={full}>
+<article class="lane-card {full ? 'lane-full' : ''}">
 	<header class="lane-head">
 		<div class="lane-title-row">
 			<h3 class="lane-name">{lane.name}</h3>
@@ -136,12 +136,6 @@
 
 	.lane-full {
 		opacity: 0.75;
-	}
-
-	/* The lane the signed-in member is on: highlighted border + a small pill. */
-	.my-lane {
-		border-color: var(--color-mistral-primary);
-		box-shadow: 0 0 0 1px var(--color-mistral-primary);
 	}
 
 	.lane-head {

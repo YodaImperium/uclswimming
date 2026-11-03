@@ -15,47 +15,20 @@
 </svelte:head>
 
 <!--
-	App-wide header (Req 12.5), styled after the mistral.ai top navigation.
-	Signature elements: a pixel-block logo in the sunset gradient (Mistral's
-	M-mark style), the wordmark with a trailing underscore ("UCL SWIMMING_"),
-	horizontal nav links beside the brand, and the iconic sunset-stripe
-	gradient as the bar's bottom edge — the most recognizable Mistral brand
-	element. Right side holds a dark ink CTA (sign out / sign in) matching
-	the "Try Studio" black button. All colours come from theme tokens (Req
-	10.3); controls meet the 44x44px touch target (Req 9.2).
+	Minimal app header (Req 12.5), Luma-event-page style: a slim, mostly
+	transparent bar whose only content is a small account control on the right —
+	"Sign in" when signed out; "Admin" (for administrators) + "Sign out" when
+	signed in. No brand block, no stripe — it interferes as little as possible
+	with the page content. Colours from theme tokens (Req 10.3); controls meet
+	the 44x44px touch target (Req 9.2).
 
 	Sign-out is a POST form (never a GET link); `use:enhance` submits without
 	a full reload.
 -->
 <header class="app-header">
 	<div class="app-header-inner">
-		<a class="app-brand" href="/" aria-label="UCL Swimming — home">
-			<!--
-				Pixel-block logo mark, Mistral-style: a 5×3 grid of squares in the
-				sunset gradient forming a wave pattern. Each cell uses a theme token.
-			-->
-			<span class="pixel-mark" aria-hidden="true">
-				<span class="px" style="background-color: var(--color-pixel-1)"></span>
-				<span class="px" style="background-color: var(--color-pixel-2)"></span>
-				<span class="px" style="background-color: var(--color-pixel-3)"></span>
-				<span class="px" style="background-color: var(--color-pixel-4)"></span>
-				<span class="px" style="background-color: var(--color-pixel-5)"></span>
-				<span class="px" style="background-color: var(--color-pixel-2)"></span>
-				<span class="px" style="background-color: var(--color-pixel-3)"></span>
-				<span class="px" style="background-color: var(--color-pixel-4)"></span>
-				<span class="px" style="background-color: var(--color-pixel-5)"></span>
-				<span class="px" style="background-color: var(--color-pixel-6)"></span>
-				<span class="px" style="background-color: var(--color-pixel-3)"></span>
-				<span class="px" style="background-color: var(--color-pixel-4)"></span>
-				<span class="px" style="background-color: var(--color-pixel-5)"></span>
-				<span class="px" style="background-color: var(--color-pixel-6)"></span>
-				<span class="px" style="background-color: var(--color-pixel-6)"></span>
-			</span>
-			<span class="app-brand-word">UCL&nbsp;SWIMMING_</span>
-		</a>
 		{#if data.session}
 			<nav class="app-nav" aria-label="Account">
-				<span class="app-session-name">{data.session.displayName}</span>
 				{#if data.session.role === 'administrator'}
 					<!-- Convenience link for admins; /admin routes are server-gated
 					     (hooks.server.ts + requireAdmin), so this is UX, not the boundary. -->
@@ -71,108 +44,45 @@
 			</nav>
 		{/if}
 	</div>
-	<!-- Sunset stripe: the signature Mistral gradient bar along the header's bottom edge -->
-	<div class="sunset-stripe" aria-hidden="true"></div>
 </header>
 
 {@render children()}
 
 <style>
 	/*
-	 * Mistral-style sticky header. White canvas, 64px bar, with the iconic
-	 * sunset-stripe gradient as the bottom edge (the brand's most recognizable
-	 * signature). Every colour comes from theme tokens (Req 10.3).
+	 * Fully transparent header: literally only the account buttons, floating
+	 * top-right over the page — no bar background, no blur, no border, no
+	 * shadow. Theme tokens only (Req 10.3).
 	 */
 	.app-header {
 		position: sticky;
 		top: 0;
 		z-index: 50;
-		background-color: var(--color-header-bg);
+		background-color: transparent;
 	}
 
 	.app-header-inner {
 		width: 100%;
 		max-width: 72rem;
 		margin-inline: auto;
-		height: 4rem; /* 64px */
-		padding-inline: 1.5rem;
+		height: 3rem; /* slim 48px bar */
+		padding-inline: 1rem;
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		gap: 1rem;
-	}
-
-	/*
-	 * Sunset stripe — the multi-stop gradient band (red → orange → yellow →
-	 * cream) that Mistral places at the foot of every page. Here it sits at
-	 * the bottom of the header, 3px tall, full width.
-	 */
-	.sunset-stripe {
-		height: 3px;
-		width: 100%;
-		background: linear-gradient(
-			to right,
-			var(--color-mistral-primary) 0%,
-			var(--color-mistral-sunshine-700) 25%,
-			var(--color-mistral-sunshine-500) 50%,
-			var(--color-mistral-yellow) 75%,
-			var(--color-mistral-cream) 100%
-		);
-	}
-
-	/* Brand — pixel-block mark + wordmark with trailing underscore. */
-	.app-brand {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.625rem;
-		text-decoration: none;
-		color: var(--color-ink);
-	}
-
-	/*
-	 * Pixel mark: 5×3 grid of squares (Mistral's pixel-M style) forming a
-	 * wave shape, colored in the sunset gradient. 5px gap, sharp corners —
-	 * Mistral's geometry is sober and blocky, not rounded.
-	 */
-	.pixel-mark {
-		display: grid;
-		grid-template-columns: repeat(5, 5px);
-		grid-template-rows: repeat(3, 5px);
-		gap: 1.5px;
-		flex-shrink: 0;
-	}
-
-	.px {
-		display: block;
-		width: 5px;
-		height: 5px;
-	}
-
-	/* Wordmark: Inter 600, uppercase, tight tracking, trailing underscore —
-	 * directly echoing the "MISTRAL AI_" wordmark style. */
-	.app-brand-word {
-		font-size: 0.9375rem;
-		font-weight: 600;
-		letter-spacing: 0.02em;
-		white-space: nowrap;
+		justify-content: flex-end;
+		gap: 0.75rem;
 	}
 
 	/* Right-side nav / session controls. */
 	.app-nav {
 		display: flex;
 		align-items: center;
-		gap: 1.25rem;
-	}
-
-	.app-session-name {
-		color: var(--color-nav-text);
-		font-size: 0.875rem;
-		font-weight: 400;
+		gap: 0.75rem;
 	}
 
 	.app-nav-link {
 		color: var(--color-nav-text);
-		font-size: 0.875rem;
+		font-size: 0.8125rem;
 		font-weight: 500;
 		text-decoration: none;
 		min-height: 44px;
@@ -195,22 +105,23 @@
 	}
 
 	/*
-	 * Dark ink CTA — mirrors the mistral.ai "Try Studio" header button:
-	 * ink background, white text, sharp 0px corners (Mistral's geometry is
-	 * sober and editorial — no rounding), 44px touch target.
+	 * Translucent account CTA: mostly-transparent ink (color-mix on the token,
+	 * Req 10.3) with white text, sharp 0px corners, 44px touch target (Req
+	 * 9.2). Opaques up on hover so it stays discoverable without a solid bar.
 	 */
 	.app-cta {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
 		min-height: 44px;
-		padding-inline: 1.25rem;
+		height: 2rem;
+		padding-inline: 0.75rem;
 		border: none;
 		border-radius: 0;
-		background-color: var(--color-ink);
+		background-color: color-mix(in srgb, var(--color-ink) 78%, transparent);
 		color: var(--color-header-cta-text);
 		font-family: inherit;
-		font-size: 0.875rem;
+		font-size: 0.75rem;
 		font-weight: 500;
 		line-height: 1;
 		cursor: pointer;
@@ -219,29 +130,11 @@
 	}
 
 	.app-cta:hover {
-		background-color: var(--color-ink-hover);
+		background-color: var(--color-ink);
 	}
 
 	.app-cta:focus-visible {
 		outline: 2px solid var(--color-ink);
 		outline-offset: 2px;
-	}
-
-	/* On narrow viewports, let the bar wrap gracefully. */
-	@media (max-width: 40rem) {
-		.app-header-inner {
-			height: auto;
-			min-height: 4rem;
-			padding-block: 0.5rem;
-			flex-wrap: wrap;
-		}
-
-		.app-session-name {
-			display: none;
-		}
-
-		.app-brand-word {
-			font-size: 0.8125rem;
-		}
 	}
 </style>
