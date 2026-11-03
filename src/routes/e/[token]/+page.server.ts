@@ -54,6 +54,14 @@ interface ClaimPageData {
 	 * exposed — the session id/email never leave the server.
 	 */
 	signedIn: { displayName: string } | null;
+	/**
+	 * For a signed-in member: the lane they already hold an active claim in, per
+	 * swim (at most one per swim). Used to grey out the other lanes' sign-up
+	 * buttons and to show the cancel button on their own lane. Claim ids are
+	 * never sent to the client — the release action re-derives them server-side
+	 * from the session.
+	 */
+	myClaims: { swimId: string; laneId: string }[];
 }
 
 export const load: PageServerLoad = async ({ params, cookies }): Promise<ClaimPageData> => {
@@ -69,11 +77,18 @@ export const load: PageServerLoad = async ({ params, cookies }): Promise<ClaimPa
 	// reading the cookie directly). Expose only the display name to the page.
 	const session = await getSession(cookies);
 
+	const myClaims = session
+		? await new ClaimService()
+				.memberActiveClaimsForWeek(result.week.id, session.id)
+				.then((rows) => rows.map((r) => ({ swimId: r.swimId, laneId: r.laneId })))
+		: [];
+
 	return {
 		token: params.token,
 		week: result.week,
 		swims: result.swims,
-		signedIn: session ? { displayName: session.displayName } : null
+		signedIn: session ? { displayName: session.displayName } : null,
+		myClaims
 	};
 };
 
@@ -192,6 +207,41 @@ export const actions: Actions = {
 		}
 
 		return mapClaimFailure(result.error, laneId, swimId);
+	},
+
+	/**
+	 * Member-facing: release (cancel) the signed-in member's OWN spot in a swim.
+	 * Reads only `swimId` from the form — the claim is re-derived server-side from
+	 * the verified session, so a user can only ever cancel their own spot. Returns
+	 * without redirecting so `use:enhance` re-renders in place (scroll preserved).
+	 */
+	release: async ({ request, params, cookies }) => {
+		const session = await getSession(cookies);
+		if (!session) {
+			return fail(401, { error: 'unauthenticated', message: 'Sign in to cancel your spot.' });
+		}
+
+		const form = await request.formData();
+		const swimId = form.get('swimId');
+		if (typeof swimId !== 'string' || swimId.trim().length === 0) {
+			return fail(400, { error: 'invalid', message: 'Please choose a swim.' });
+		}
+
+		// Confirm the swim belongs to this share token before releasing.
+		const resolved = await new EventService().resolveShareLink(params.token);
+		if (!resolved.ok) {
+			return fail(404, { error: 'not_found', message: 'This sign-up link could not be found.' });
+		}
+		if (!resolved.swims.some((s) => s.swimId === swimId)) {
+			return fail(404, { error: 'not_found', swimId, message: 'This swim could not be found.' });
+		}
+
+		const result = await new ClaimService().releaseOwnClaim(swimId, session.id);
+		if (!result.ok) {
+			return fail(409, { error: result.error, swimId, message: result.message });
+		}
+
+		return { released: true, swimId };
 	}
 };
 

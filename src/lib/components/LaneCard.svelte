@@ -5,6 +5,7 @@
 	claim page.
 -->
 <script lang="ts">
+	import { enhance } from '$app/forms';
 	import Avatar from './Avatar.svelte';
 
 	let {
@@ -12,6 +13,7 @@
 		swimId = null as string | null,
 		disabled = false,
 		errorMessage = null as string | null,
+		signedUpLaneId = null as string | null,
 		onsubmit
 	}: {
 		lane: {
@@ -25,20 +27,32 @@
 		swimId?: string | null;
 		disabled?: boolean;
 		errorMessage?: string | null;
+		/**
+		 * When the signed-in member already holds a spot in THIS swim, the lane id
+		 * they are on. Their own lane shows a cancel button; every other lane's
+		 * sign-up button is greyed out with "You're signed up".
+		 */
+		signedUpLaneId?: string | null;
 		onsubmit?: (laneId: string) => void;
 	} = $props();
 
 	const full = $derived(lane.available === 0);
 	const taken = $derived(lane.spotCount - lane.available);
+	const isMyLane = $derived(signedUpLaneId !== null && signedUpLaneId === lane.laneId);
+	const signedUpElsewhere = $derived(signedUpLaneId !== null && !isMyLane);
 </script>
 
 <article class="lane-card" class:lane-full={full}>
 	<header class="lane-head">
 		<div class="lane-title-row">
 			<h3 class="lane-name">{lane.name}</h3>
-			<span class="lane-pill" class:full>
-				{full ? 'Full' : `${lane.available} left`}
-			</span>
+			{#if isMyLane}
+				<span class="lane-pill your-spot">Your spot</span>
+			{:else}
+				<span class="lane-pill" class:full>
+					{full ? 'Full' : `${lane.available} left`}
+				</span>
+			{/if}
 		</div>
 		<p class="lane-capacity">
 			{taken} of {lane.spotCount} signed up
@@ -61,25 +75,47 @@
 		<p class="attendee-empty">No one signed up yet — be the first.</p>
 	{/if}
 
-	<form
-		method="POST"
-		action="?/claim"
-		class="claim-form"
-		onsubmit={(e) => {
-			if (onsubmit) {
-				e.preventDefault();
-				onsubmit(lane.laneId);
-			}
-		}}
-	>
-		<input type="hidden" name="laneId" value={lane.laneId} />
-		{#if swimId}
-			<input type="hidden" name="swimId" value={swimId} />
-		{/if}
-		<button class="claim-btn" type="submit" disabled={full || disabled}>
-			{full ? 'Lane full' : 'Sign up for this lane'}
-		</button>
-	</form>
+	{#if isMyLane}
+		<!-- The member's own lane: offer a cancel (release) instead of claiming. -->
+		<form method="POST" action="?/release" use:enhance class="claim-form">
+			{#if swimId}
+				<input type="hidden" name="swimId" value={swimId} />
+			{/if}
+			<button class="claim-btn cancel-btn" type="submit">
+				Cancel my spot in {lane.name}
+			</button>
+		</form>
+	{:else}
+		<form
+			method="POST"
+			action="?/claim"
+			class="claim-form"
+			onsubmit={(e) => {
+				if (onsubmit) {
+					e.preventDefault();
+					onsubmit(lane.laneId);
+				}
+			}}
+		>
+			<input type="hidden" name="laneId" value={lane.laneId} />
+			{#if swimId}
+				<input type="hidden" name="swimId" value={swimId} />
+			{/if}
+			<button
+				class="claim-btn"
+				type="submit"
+				disabled={full || disabled || signedUpElsewhere}
+			>
+				{#if full}
+					Lane full
+				{:else if signedUpElsewhere}
+					You're signed up
+				{:else}
+					Sign up for this lane
+				{/if}
+			</button>
+		</form>
+	{/if}
 
 	{#if errorMessage}
 		<p class="lane-error" role="alert">{errorMessage}</p>
@@ -100,6 +136,12 @@
 
 	.lane-full {
 		opacity: 0.75;
+	}
+
+	/* The lane the signed-in member is on: highlighted border + a small pill. */
+	.my-lane {
+		border-color: var(--color-mistral-primary);
+		box-shadow: 0 0 0 1px var(--color-mistral-primary);
 	}
 
 	.lane-head {
@@ -136,6 +178,11 @@
 	.lane-pill.full {
 		background-color: var(--color-header-border);
 		color: var(--color-nav-text);
+	}
+
+	.lane-pill.your-spot {
+		background-color: var(--color-mistral-primary);
+		color: var(--color-surface);
 	}
 
 	.lane-capacity {
@@ -211,6 +258,18 @@
 		background-color: var(--color-header-border);
 		color: var(--color-nav-text);
 		cursor: not-allowed;
+	}
+
+	/* Cancel (release) button: outlined danger, not filled. */
+	.cancel-btn {
+		background-color: transparent;
+		color: var(--color-danger);
+		border: 1px solid var(--color-danger);
+	}
+
+	.cancel-btn:hover:not(:disabled) {
+		background-color: var(--color-danger);
+		color: var(--color-surface);
 	}
 
 	.claim-btn:focus-visible {

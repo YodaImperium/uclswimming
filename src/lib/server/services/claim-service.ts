@@ -609,6 +609,67 @@ export class ClaimService {
 	}
 
 	/**
+	 * Member-facing: the member's active claims across a whole week, one per swim
+	 * at most (enforced by `one_active_claim_per_swim_per_member`). Returns, per
+	 * swim, the lane and claim id so the claim page can show "you're signed up
+	 * here" and offer a cancel button on that lane. The member id is a verified
+	 * session identity, never a client-supplied value.
+	 */
+	async memberActiveClaimsForWeek(
+		weekId: string,
+		memberId: string,
+		now: Date = new Date()
+	): Promise<{ swimId: string; laneId: string; claimId: string }[]> {
+		const rows = await this.db
+			.select({
+				swimId: claim.swimId,
+				laneId: spot.laneId,
+				claimId: claim.id
+			})
+			.from(claim)
+			.innerJoin(spot, eq(spot.id, claim.spotId))
+			.innerJoin(swim, eq(swim.id, claim.swimId))
+			.where(
+				and(
+					eq(swim.eventId, weekId),
+					eq(claim.memberId, memberId),
+					activeClaimCondition(now)
+				)
+			);
+		return rows.map((r) => ({ swimId: r.swimId, laneId: r.laneId, claimId: r.claimId }));
+	}
+
+	/**
+	 * Member-facing: release the member's OWN active claim in a swim (cancel my
+	 * spot). Scoped by (swimId, memberId) — the member id comes from the verified
+	 * session, so a user can only ever release their own claim. Flips the claim to
+	 * `released`, which frees the spot and lifts the per-member rule, so the
+	 * member can sign up again afterwards.
+	 */
+	async releaseOwnClaim(
+		swimId: string,
+		memberId: string,
+		now: Date = new Date()
+	): Promise<RemoveClaimResult> {
+		const released = await this.db
+			.update(claim)
+			.set({ status: 'released' })
+			.where(
+				and(
+					eq(claim.swimId, swimId),
+					eq(claim.memberId, memberId),
+					activeClaimCondition(now)
+				)
+			)
+			.returning({ id: claim.id, spotId: claim.spotId });
+
+		if (released.length > 0) {
+			return { ok: true, claimId: released[0].id, spotId: released[0].spotId };
+		}
+		return { ok: false, error: 'not_found', message: 'You do not hold a spot in this swim.' };
+	}
+
+	/**
 	 * Admin Req 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 4.7, 5.1 — move an active claim to a
 	 * free spot in a target lane. This is a RE-POINT, never a swap: the claim keeps
 	 * its identity (status, member_id, member_display); only its spot_id changes.

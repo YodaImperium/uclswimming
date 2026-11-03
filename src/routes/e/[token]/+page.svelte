@@ -26,6 +26,7 @@
 	const signedIn = $derived(data.signedIn);
 	const confirmed = $derived(form && 'confirmed' in form && form.confirmed === true);
 	const claimed = $derived(form && 'claimed' in form && form.claimed === true);
+	const released = $derived(form && 'released' in form && form.released === true);
 	const alreadyClaimed = $derived(form && 'error' in form && form.error === 'already_claimed');
 
 	// The swim + lane a per-lane error applies to (so only that card shows it).
@@ -142,6 +143,13 @@
 		<p class="banner banner-error" role="alert">{form.message}</p>
 	{/if}
 
+	{#if released}
+		<section class="banner banner-success" aria-live="polite">
+			<h2 class="banner-title">Spot cancelled</h2>
+			<p class="banner-sub">Your spot has been released and is now available again.</p>
+		</section>
+	{/if}
+
 	{#if confirmed}
 		<section class="banner banner-success" aria-live="polite">
 			<h2 class="banner-title">You're in!</h2>
@@ -191,10 +199,13 @@
 
 				<div class="lane-grid">
 					{#each swim.lanes as lane (lane.laneId)}
+						{@const myLaneId =
+							data.myClaims.find((c) => c.swimId === swim.swimId)?.laneId ?? null}
 						<LaneCard
 							{lane}
 							swimId={swim.swimId}
 							disabled={Boolean(claimed || confirmed)}
+							signedUpLaneId={myLaneId}
 							errorMessage={erroredSwimId === swim.swimId &&
 							erroredLaneId === lane.laneId &&
 							form &&
