@@ -45,18 +45,11 @@
 <article class="lane-card {full ? 'lane-full' : ''}">
 	<header class="lane-head">
 		<div class="lane-title-row">
-			<h3 class="lane-name">{lane.name}</h3>
-			{#if isMyLane}
-				<span class="lane-pill your-spot">Your spot</span>
-			{:else}
-				<span class="lane-pill" class:full>
-					{full ? 'Full' : `${lane.available} left`}
-				</span>
-			{/if}
+			<h3 class="lane-name">{lane.name}{#if isMyLane}<span class="lane-pill your-spot">You</span>{/if}</h3>
+			<span class="lane-pill" class:full>
+				{full ? 'Full' : `${lane.spotCount - lane.available} / ${lane.spotCount}`}
+			</span>
 		</div>
-		<p class="lane-capacity">
-			{taken} of {lane.spotCount} signed up
-		</p>
 	</header>
 
 	{#if lane.occupants.length > 0}
@@ -177,12 +170,7 @@
 	.lane-pill.your-spot {
 		background-color: var(--color-mistral-primary);
 		color: var(--color-surface);
-	}
-
-	.lane-capacity {
-		margin: 0;
-		font-size: 0.8125rem;
-		color: var(--color-nav-text);
+		margin-left: 5px;
 	}
 
 	.attendee-list {
