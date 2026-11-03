@@ -77,8 +77,7 @@
 			weekday: 'long',
 			day: 'numeric',
 			month: 'long',
-			year: 'numeric',
-			timeZone: 'UTC'
+			timeZone: 'GMT'
 		});
 	}
 
@@ -193,7 +192,7 @@
 					</div>
 					<div class="swim-heading-text">
 						<h2 id={`swim-${swim.swimId}`} class="swim-title">{formatDate(swim.swimDate)}</h2>
-						<p class="swim-time">Swim at {formatTime(swim.swimTime)}</p>
+						<p class="swim-time">{formatTime(swim.swimTime)}</p>
 					</div>
 				</div>
 

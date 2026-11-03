@@ -75,7 +75,7 @@
 				<input type="hidden" name="swimId" value={swimId} />
 			{/if}
 			<button class="claim-btn cancel-btn" type="submit">
-				Cancel my spot in {lane.name}
+				Release my spot in {lane.name}
 			</button>
 		</form>
 	{:else}
