@@ -1,7 +1,7 @@
 // src/lib/server/services/event-service.admin-projection.test.ts
 //
 // Task 2.2 (admin-signup-management) — example test for the extended
-// getEventForAdmin projection.
+// getWeekForAdmin projection.
 //
 // Feature: admin-signup-management
 //   Asserts that every occupied spot returns the active claim's `claimId`
@@ -21,19 +21,17 @@ import { db } from '../db';
 import { claim, lane, spot } from '../db/schema';
 import { hasRealDb, rebuildSchema, skipReason, truncateAll } from './test-db';
 
-async function seedEvent(service: EventService): Promise<string> {
+async function seedWeek(service: EventService): Promise<{ weekId: string; swimId: string }> {
 	const now = new Date();
 	const swimDate = new Date(now.getTime() + 30 * 86_400_000).toISOString().slice(0, 10);
-	const res = await service.createEvent({
-		swimDate,
-		swimTime: '18:00',
-		releaseTime: new Date(`${swimDate}T10:00:00Z`)
-	});
-	if (!res.ok) throw new Error('seed event failed');
-	return res.eventId;
+	const week = await service.createWeek({ releaseTime: new Date(`${swimDate}T10:00:00Z`) });
+	if (!week.ok) throw new Error('seed week failed');
+	const added = await service.addSwim(week.weekId, { swimDate, swimTime: '18:00' }, now);
+	if (!added.ok) throw new Error('seed swim failed');
+	return { weekId: week.weekId, swimId: added.swimId };
 }
 
-describe.skipIf(!hasRealDb)('EventService.getEventForAdmin claim handle projection (real PostgreSQL)', () => {
+describe.skipIf(!hasRealDb)('EventService.getWeekForAdmin claim handle projection (real PostgreSQL)', () => {
 	let sql: postgres.Sql;
 	const service = new EventService();
 
@@ -49,14 +47,14 @@ describe.skipIf(!hasRealDb)('EventService.getEventForAdmin claim handle projecti
 	// claimId and adminAdded; free spots carry null/false.
 	it('returns claimId and adminAdded for occupied spots, null/false for free spots', async () => {
 		await truncateAll(sql);
-		const eventId = await seedEvent(service);
+		const { weekId, swimId } = await seedWeek(service);
 		const now = new Date();
 
 		// First lane in position order; use its first two spots for two claims.
 		const lanes = await db
 			.select({ id: lane.id, name: lane.name })
 			.from(lane)
-			.where(eq(lane.eventId, eventId))
+			.where(eq(lane.swimId, swimId))
 			.orderBy(lane.name);
 		const targetLane = lanes[0];
 
@@ -72,7 +70,7 @@ describe.skipIf(!hasRealDb)('EventService.getEventForAdmin claim handle projecti
 			.insert(claim)
 			.values({
 				spotId: spots[0].id,
-				signupEventId: eventId,
+				swimId,
 				status: 'confirmed',
 				memberId: `m-${randomUUID()}`,
 				memberDisplay: regularDisplay,
@@ -86,7 +84,7 @@ describe.skipIf(!hasRealDb)('EventService.getEventForAdmin claim handle projecti
 			.insert(claim)
 			.values({
 				spotId: spots[1].id,
-				signupEventId: eventId,
+				swimId,
 				status: 'confirmed',
 				memberId: `admin:${randomUUID()}`,
 				memberDisplay: adminDisplay,
@@ -95,11 +93,13 @@ describe.skipIf(!hasRealDb)('EventService.getEventForAdmin claim handle projecti
 			})
 			.returning({ id: claim.id });
 
-		const view = await service.getEventForAdmin(eventId, now);
+		const view = await service.getWeekForAdmin(weekId, now);
 		expect(view.ok).toBe(true);
 		if (!view.ok) return;
 
-		const laneView = view.lanes.find((l) => l.laneId === targetLane.id);
+		expect(view.swims).toHaveLength(1);
+		const swimView = view.swims[0];
+		const laneView = swimView.lanes.find((l) => l.laneId === targetLane.id);
 		expect(laneView).toBeDefined();
 		if (!laneView) return;
 
@@ -121,7 +121,7 @@ describe.skipIf(!hasRealDb)('EventService.getEventForAdmin claim handle projecti
 
 		// Every remaining (free) spot across all lanes: claimId null, adminAdded false.
 		let freeSpotCount = 0;
-		for (const l of view.lanes) {
+		for (const l of swimView.lanes) {
 			for (const s of l.spots) {
 				if (s.spotId === spots[0].id || s.spotId === spots[1].id) continue;
 				freeSpotCount++;
@@ -135,7 +135,7 @@ describe.skipIf(!hasRealDb)('EventService.getEventForAdmin claim handle projecti
 	});
 });
 
-describe.skipIf(hasRealDb)('EventService.getEventForAdmin claim handle projection (no database configured)', () => {
+describe.skipIf(hasRealDb)('EventService.getWeekForAdmin claim handle projection (no database configured)', () => {
 	it('skips DB-backed tests when no real database is configured', () => {
 		expect(hasRealDb).toBe(false);
 		console.info(skipReason);

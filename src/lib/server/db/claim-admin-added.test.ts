@@ -14,8 +14,8 @@
 //    (Req 3.1 — additive, backward-compatible marker column);
 //  - `one_active_claim_per_spot` still rejects a second active ('reserved' or
 //    'confirmed') claim on the same spot (Req 5.1);
-//  - `one_active_claim_per_member_per_event` still rejects a second active
-//    claim for the same (signup_event_id, member_id) (Req 5.2).
+//  - `one_active_claim_per_swim_per_member` still rejects a second active
+//    claim for the same (swim_id, member_id) (Req 5.2).
 //
 // DB-backed and GUARDED: without a real PostgreSQL instance it skips cleanly.
 // To run:
@@ -42,21 +42,26 @@ describe.skipIf(!hasRealDb)('claim.admin_added column + invariants (real Postgre
 		if (sql) await sql.end({ timeout: 5 });
 	});
 
-	/** Create a signup_event row and return its id. Uses safe far-future defaults. */
-	async function makeEvent(): Promise<string> {
-		const rows = await sql<{ id: string }[]>`
-			INSERT INTO signup_event (swim_date, swim_time, release_time)
-			VALUES ('2999-01-01', '18:00:00', '2998-12-31T10:00:00Z')
+	/** Create a signup_event (week) + a swim and return the swim id. */
+	async function makeSwim(): Promise<string> {
+		const [week] = await sql<{ id: string }[]>`
+			INSERT INTO signup_event (release_time)
+			VALUES ('2998-12-31T10:00:00Z')
 			RETURNING id
 		`;
-		return rows[0].id;
+		const [s] = await sql<{ id: string }[]>`
+			INSERT INTO swim (event_id, swim_date, swim_time)
+			VALUES (${week.id}, '2999-01-01', '18:00:00')
+			RETURNING id
+		`;
+		return s.id;
 	}
 
-	/** Create a lane under an event and return its id. */
-	async function makeLane(eventId: string, name = 'High', spotCount = 10): Promise<string> {
+	/** Create a lane under a swim and return its id. */
+	async function makeLane(swimId: string, name = 'High', spotCount = 10): Promise<string> {
 		const rows = await sql<{ id: string }[]>`
-			INSERT INTO lane (event_id, name, spot_count)
-			VALUES (${eventId}, ${name}, ${spotCount})
+			INSERT INTO lane (swim_id, name, spot_count)
+			VALUES (${swimId}, ${name}, ${spotCount})
 			RETURNING id
 		`;
 		return rows[0].id;
@@ -93,15 +98,15 @@ describe.skipIf(!hasRealDb)('claim.admin_added column + invariants (real Postgre
 
 	it('reads back admin_added = false for a claim inserted without specifying it', async () => {
 		await truncateAll(sql);
-		const eventId = await makeEvent();
-		const laneId = await makeLane(eventId);
+		const swimId = await makeSwim();
+		const laneId = await makeLane(swimId);
 		const spotId = await makeSpot(laneId);
 
 		// Insert a claim WITHOUT mentioning admin_added at all (the member path
 		// never sets it) — the column default must apply.
 		const rows = await sql<{ id: string; admin_added: boolean }[]>`
-			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
-			VALUES (${spotId}, ${eventId}, 'reserved', 'm1', 'Member One')
+			INSERT INTO claim (spot_id, swim_id, status, member_id, member_display)
+			VALUES (${spotId}, ${swimId}, 'reserved', 'm1', 'Member One')
 			RETURNING id, admin_added
 		`;
 		expect(rows).toHaveLength(1);
@@ -112,20 +117,20 @@ describe.skipIf(!hasRealDb)('claim.admin_added column + invariants (real Postgre
 
 	it('rejects a second active claim on the same spot (one_active_claim_per_spot)', async () => {
 		await truncateAll(sql);
-		const eventId = await makeEvent();
-		const laneId = await makeLane(eventId);
+		const swimId = await makeSwim();
+		const laneId = await makeLane(swimId);
 		const spotId = await makeSpot(laneId);
 
 		await sql`
-			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
-			VALUES (${spotId}, ${eventId}, 'reserved', 'm1', 'Member One')
+			INSERT INTO claim (spot_id, swim_id, status, member_id, member_display)
+			VALUES (${spotId}, ${swimId}, 'reserved', 'm1', 'Member One')
 		`;
 
 		// A second active ('confirmed') claim on the same spot — including an
 		// admin-added one — must still be rejected by the partial unique index.
 		const promise = sql`
-			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display, admin_added)
-			VALUES (${spotId}, ${eventId}, 'confirmed', 'admin:x', 'Guest', true)
+			INSERT INTO claim (spot_id, swim_id, status, member_id, member_display, admin_added)
+			VALUES (${spotId}, ${swimId}, 'confirmed', 'admin:x', 'Guest', true)
 		`;
 		await expect(promise).rejects.toMatchObject({
 			code: PG_UNIQUE_VIOLATION,
@@ -133,29 +138,29 @@ describe.skipIf(!hasRealDb)('claim.admin_added column + invariants (real Postgre
 		});
 	});
 
-	// --- Req 5.2: one_active_claim_per_member_per_event still enforced --------
+	// --- Req 5.2: one_active_claim_per_swim_per_member still enforced --------
 
-	it('rejects a second active claim for the same member in the same event (one_active_claim_per_member_per_event)', async () => {
+	it('rejects a second active claim for the same member in the same swim (one_active_claim_per_swim_per_member)', async () => {
 		await truncateAll(sql);
-		const eventId = await makeEvent();
-		const laneId = await makeLane(eventId);
+		const swimId = await makeSwim();
+		const laneId = await makeLane(swimId);
 		const spotA = await makeSpot(laneId, 1);
 		const spotB = await makeSpot(laneId, 2);
 
 		await sql`
-			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
-			VALUES (${spotA}, ${eventId}, 'reserved', 'member-1', 'Member One')
+			INSERT INTO claim (spot_id, swim_id, status, member_id, member_display)
+			VALUES (${spotA}, ${swimId}, 'reserved', 'member-1', 'Member One')
 		`;
 
-		// Same (signup_event_id, member_id), different spot — the per-member
-		// partial unique index must reject the second active claim.
+		// Same (swim_id, member_id), different spot — the per-member partial
+		// unique index must reject the second active claim.
 		const promise = sql`
-			INSERT INTO claim (spot_id, signup_event_id, status, member_id, member_display)
-			VALUES (${spotB}, ${eventId}, 'confirmed', 'member-1', 'Member One')
+			INSERT INTO claim (spot_id, swim_id, status, member_id, member_display)
+			VALUES (${spotB}, ${swimId}, 'confirmed', 'member-1', 'Member One')
 		`;
 		await expect(promise).rejects.toMatchObject({
 			code: PG_UNIQUE_VIOLATION,
-			constraint_name: 'one_active_claim_per_member_per_event'
+			constraint_name: 'one_active_claim_per_swim_per_member'
 		});
 	});
 });

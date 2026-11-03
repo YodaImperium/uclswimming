@@ -1,5 +1,5 @@
 {
-  "id": "d6206caf-e7c2-4ed8-86f3-b25bc5cf7328",
+  "id": "480bde15-c04b-477f-8178-6747d7f8a221",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -17,6 +17,12 @@
         },
         "spot_id": {
           "name": "spot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "swim_id": {
+          "name": "swim_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -57,6 +63,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "admin_added": {
+          "name": "admin_added",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {
@@ -75,6 +88,43 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "one_active_claim_per_swim_per_member": {
+          "name": "one_active_claim_per_swim_per_member",
+          "columns": [
+            {
+              "expression": "swim_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "member_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"claim\".\"status\" in ('reserved','confirmed')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "claim_by_swim": {
+          "name": "claim_by_swim",
+          "columns": [
+            {
+              "expression": "swim_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -84,6 +134,19 @@
           "tableTo": "spot",
           "columnsFrom": [
             "spot_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "claim_swim_id_swim_id_fk": {
+          "name": "claim_swim_id_swim_id_fk",
+          "tableFrom": "claim",
+          "tableTo": "swim",
+          "columnsFrom": [
+            "swim_id"
           ],
           "columnsTo": [
             "id"
@@ -114,8 +177,8 @@
           "notNull": true,
           "default": "gen_random_uuid()"
         },
-        "event_id": {
-          "name": "event_id",
+        "swim_id": {
+          "name": "swim_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -134,11 +197,11 @@
         }
       },
       "indexes": {
-        "lane_name_unique_per_event": {
-          "name": "lane_name_unique_per_event",
+        "lane_name_unique_per_swim": {
+          "name": "lane_name_unique_per_swim",
           "columns": [
             {
-              "expression": "event_id",
+              "expression": "swim_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -155,11 +218,11 @@
           "method": "btree",
           "with": {}
         },
-        "lane_by_event": {
-          "name": "lane_by_event",
+        "lane_by_swim": {
+          "name": "lane_by_swim",
           "columns": [
             {
-              "expression": "event_id",
+              "expression": "swim_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -172,12 +235,12 @@
         }
       },
       "foreignKeys": {
-        "lane_event_id_signup_event_id_fk": {
-          "name": "lane_event_id_signup_event_id_fk",
+        "lane_swim_id_swim_id_fk": {
+          "name": "lane_swim_id_swim_id_fk",
           "tableFrom": "lane",
-          "tableTo": "signup_event",
+          "tableTo": "swim",
           "columnsFrom": [
-            "event_id"
+            "swim_id"
           ],
           "columnsTo": [
             "id"
@@ -282,18 +345,6 @@
           "notNull": true,
           "default": "gen_random_uuid()"
         },
-        "swim_date": {
-          "name": "swim_date",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "swim_time": {
-          "name": "swim_time",
-          "type": "time",
-          "primaryKey": false,
-          "notNull": true
-        },
         "release_time": {
           "name": "release_time",
           "type": "timestamp with time zone",
@@ -313,12 +364,7 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "release_before_swim": {
-          "name": "release_before_swim",
-          "value": "\"signup_event\".\"release_time\" <= (\"signup_event\".\"swim_date\" + \"signup_event\".\"swim_time\")"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.social_event": {
@@ -437,6 +483,74 @@
           "tableTo": "lane",
           "columnsFrom": [
             "lane_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.swim": {
+      "name": "swim",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "swim_date": {
+          "name": "swim_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "swim_time": {
+          "name": "swim_time",
+          "type": "time",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "swim_by_event": {
+          "name": "swim_by_event",
+          "columns": [
+            {
+              "expression": "event_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "swim_event_id_signup_event_id_fk": {
+          "name": "swim_event_id_signup_event_id_fk",
+          "tableFrom": "swim",
+          "tableTo": "signup_event",
+          "columnsFrom": [
+            "event_id"
           ],
           "columnsTo": [
             "id"

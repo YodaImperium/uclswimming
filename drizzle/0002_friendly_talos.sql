@@ -1,1 +1,0 @@
-ALTER TABLE "claim" ADD COLUMN "admin_added" boolean DEFAULT false NOT NULL;

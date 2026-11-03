@@ -23,16 +23,14 @@ import { hasRealDb, rebuildSchema, skipReason, truncateAll } from './test-db';
 
 const NUM_RUNS = 100;
 
-async function seedEvent(service: EventService): Promise<string> {
+async function seedWeek(service: EventService): Promise<{ weekId: string; swimId: string }> {
 	const now = new Date();
 	const swimDate = new Date(now.getTime() + 30 * 86_400_000).toISOString().slice(0, 10);
-	const res = await service.createEvent({
-		swimDate,
-		swimTime: '18:00',
-		releaseTime: new Date(`${swimDate}T10:00:00Z`)
-	});
-	if (!res.ok) throw new Error('seed event failed');
-	return res.eventId;
+	const week = await service.createWeek({ releaseTime: new Date(`${swimDate}T10:00:00Z`) });
+	if (!week.ok) throw new Error('seed week failed');
+	const added = await service.addSwim(week.weekId, { swimDate, swimTime: '18:00' }, now);
+	if (!added.ok) throw new Error('seed swim failed');
+	return { weekId: week.weekId, swimId: added.swimId };
 }
 
 describe.skipIf(!hasRealDb)('EventService share links (real PostgreSQL)', () => {
@@ -54,9 +52,9 @@ describe.skipIf(!hasRealDb)('EventService share links (real PostgreSQL)', () => 
 
 		await fc.assert(
 			fc.asyncProperty(fc.integer({ min: 1, max: 3 }), async () => {
-				const eventId = await seedEvent(service);
+				const { weekId } = await seedWeek(service);
 
-				const created = await service.getOrCreateShareLink(eventId);
+				const created = await service.getOrCreateShareLink(weekId);
 				expect(created.ok).toBe(true);
 				if (!created.ok) return;
 
@@ -69,7 +67,7 @@ describe.skipIf(!hasRealDb)('EventService share links (real PostgreSQL)', () => 
 				const resolved = await service.resolveShareLink(created.token);
 				expect(resolved.ok).toBe(true);
 				if (!resolved.ok) return;
-				expect(resolved.event.id).toBe(eventId);
+				expect(resolved.week.id).toBe(weekId);
 			}),
 			{ numRuns: NUM_RUNS }
 		);
@@ -81,11 +79,11 @@ describe.skipIf(!hasRealDb)('EventService share links (real PostgreSQL)', () => 
 		await fc.assert(
 			fc.asyncProperty(fc.integer({ min: 2, max: 6 }), async (requests) => {
 				await truncateAll(sql);
-				const eventId = await seedEvent(service);
+				const { weekId } = await seedWeek(service);
 
 				const tokens: string[] = [];
 				for (let i = 0; i < requests; i++) {
-					const r = await service.getOrCreateShareLink(eventId);
+					const r = await service.getOrCreateShareLink(weekId);
 					expect(r.ok).toBe(true);
 					if (r.ok) tokens.push(r.token);
 				}
@@ -93,11 +91,11 @@ describe.skipIf(!hasRealDb)('EventService share links (real PostgreSQL)', () => 
 				// Same token every time.
 				expect(new Set(tokens).size).toBe(1);
 
-				// Exactly one share-link record for the event.
+				// Exactly one share-link record for the week.
 				const rows = await db
 					.select({ id: shareLink.id })
 					.from(shareLink)
-					.where(eq(shareLink.eventId, eventId));
+					.where(eq(shareLink.eventId, weekId));
 				expect(rows).toHaveLength(1);
 			}),
 			{ numRuns: NUM_RUNS }
@@ -115,16 +113,16 @@ describe.skipIf(!hasRealDb)('EventService share links (real PostgreSQL)', () => 
 				fc.array(fc.integer({ min: 0, max: 10 }), { minLength: 3, maxLength: 3 }),
 				async (activePerLane, expiredPerLane) => {
 					await truncateAll(sql);
-					const eventId = await seedEvent(service);
+					const { weekId, swimId } = await seedWeek(service);
 
-					const link = await service.getOrCreateShareLink(eventId);
+					const link = await service.getOrCreateShareLink(weekId);
 					expect(link.ok).toBe(true);
 					if (!link.ok) return;
 
 					const lanes = await db
 						.select({ id: lane.id, name: lane.name })
 						.from(lane)
-						.where(eq(lane.eventId, eventId));
+						.where(eq(lane.swimId, swimId));
 
 					const now = new Date();
 					const future = new Date(now.getTime() + 60_000);
@@ -149,7 +147,7 @@ describe.skipIf(!hasRealDb)('EventService share links (real PostgreSQL)', () => 
 							const isExpired = i < nExpired;
 							await db.insert(claim).values({
 								spotId: spots[i].id,
-								signupEventId: eventId,
+								swimId,
 								status: 'reserved',
 								memberId: `m-${randomUUID()}`,
 								memberDisplay: `Member ${i}`,
@@ -166,7 +164,9 @@ describe.skipIf(!hasRealDb)('EventService share links (real PostgreSQL)', () => 
 					expect(resolved.ok).toBe(true);
 					if (!resolved.ok) return;
 
-					for (const laneView of resolved.lanes) {
+					// The week has exactly the one seeded swim; assert its lane availability.
+					expect(resolved.swims).toHaveLength(1);
+					for (const laneView of resolved.swims[0].lanes) {
 						expect(laneView.available).toBe(expectedAvailable.get(laneView.name));
 					}
 				}

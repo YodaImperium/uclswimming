@@ -38,38 +38,44 @@ const hasRealDb = !isPlaceholderUrl(DATABASE_URL);
 const MOBILE = { width: 390, height: 844 };
 
 /**
- * Seed one OPEN signup event with a share link and return its token. The event
- * is open because release_time is in the past while the swim datetime is in the
- * future (release <= swim satisfies the release_before_swim CHECK).
+ * Seed one OPEN week (its release time is in the past) with TWO swims (two
+ * distinct future days), each with a lane and a few spots, plus a share link.
+ * Returns the week's share token. The whole-week claim page shows both swims.
  */
-async function seedOpenEvent(sql: postgres.Sql): Promise<string> {
+async function seedOpenWeek(sql: postgres.Sql): Promise<string> {
 	const token = `e2e-${randomUUID()}`;
-
-	// Swim ~2 days out so the event is both future-dated and past its release.
-	const swim = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
-	const swimDate = swim.toISOString().slice(0, 10); // YYYY-MM-DD
-	const swimTime = '18:00:00';
 	const releaseTime = new Date(Date.now() - 60 * 60 * 1000).toISOString(); // 1h ago
 
-	const [event] = await sql<{ id: string }[]>`
-		insert into signup_event (swim_date, swim_time, release_time)
-		values (${swimDate}, ${swimTime}, ${releaseTime})
+	const [week] = await sql<{ id: string }[]>`
+		insert into signup_event (release_time)
+		values (${releaseTime})
 		returning id
 	`;
 
-	// One lane with a handful of spots so the claim button is enabled.
-	const [lane] = await sql<{ id: string }[]>`
-		insert into lane (event_id, name, spot_count)
-		values (${event.id}, ${'High'}, ${5})
-		returning id
-	`;
-	for (let position = 0; position < 5; position++) {
-		await sql`insert into spot (lane_id, position) values (${lane.id}, ${position})`;
+	// Two swims on two distinct future days so the week view shows multiple rows.
+	for (const daysOut of [2, 4]) {
+		const swimDate = new Date(Date.now() + daysOut * 24 * 60 * 60 * 1000)
+			.toISOString()
+			.slice(0, 10);
+		const [swim] = await sql<{ id: string }[]>`
+			insert into swim (event_id, swim_date, swim_time)
+			values (${week.id}, ${swimDate}, ${'18:00:00'})
+			returning id
+		`;
+		// One lane with a handful of spots so the claim button is enabled.
+		const [lane] = await sql<{ id: string }[]>`
+			insert into lane (swim_id, name, spot_count)
+			values (${swim.id}, ${'High'}, ${5})
+			returning id
+		`;
+		for (let position = 0; position < 5; position++) {
+			await sql`insert into spot (lane_id, position) values (${lane.id}, ${position})`;
+		}
 	}
 
 	await sql`
 		insert into share_link (event_id, token)
-		values (${event.id}, ${token})
+		values (${week.id}, ${token})
 	`;
 
 	return token;
@@ -86,18 +92,24 @@ test.describe('claim interface — mobile viewport (Req 9)', () => {
 
 	test.beforeAll(async () => {
 		sql = postgres(DATABASE_URL as string, { max: 2, onnotice: () => {} });
-		token = await seedOpenEvent(sql);
+		token = await seedOpenWeek(sql);
 	});
 
 	test.afterAll(async () => {
 		await sql?.end({ timeout: 5 });
 	});
 
-	test('is single-column with no horizontal scroll at <= 480px', async ({ page }) => {
+	test('shows the whole week (both swim days) in a single column with no horizontal scroll at <= 480px', async ({
+		page
+	}) => {
 		await page.setViewportSize(MOBILE);
 		await page.goto(`/e/${token}`);
 
 		await expect(page.locator('h1')).toBeVisible();
+
+		// The whole-week view renders one row per swim — both seeded days appear.
+		const swimRows = page.locator('section.swim-row');
+		await expect(swimRows).toHaveCount(2);
 
 		// Req 9.3/9.4: no horizontal scrolling — content fits the viewport width.
 		const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
@@ -108,8 +120,9 @@ test.describe('claim interface — mobile viewport (Req 9)', () => {
 		await page.setViewportSize(MOBILE);
 		await page.goto(`/e/${token}`);
 
-		// Req 9.2: every interactive claim control meets the 44x44px touch target.
-		const controls = page.locator('button.control, a.control');
+		// Req 9.2: every claim control (one per lane, per swim) meets the 44x44px
+		// touch target. Two swims x one lane each = two claim buttons.
+		const controls = page.locator('button.claim-btn');
 		const count = await controls.count();
 		expect(count).toBeGreaterThan(0);
 

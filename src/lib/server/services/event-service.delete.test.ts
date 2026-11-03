@@ -17,19 +17,17 @@ import { db } from '../db';
 import { claim, lane, shareLink, spot } from '../db/schema';
 import { hasRealDb, rebuildSchema, skipReason, truncateAll } from './test-db';
 
-async function seedEvent(service: EventService): Promise<string> {
+async function seedWeek(service: EventService): Promise<{ weekId: string; swimId: string }> {
 	const now = new Date();
 	const swimDate = new Date(now.getTime() + 30 * 86_400_000).toISOString().slice(0, 10);
-	const res = await service.createEvent({
-		swimDate,
-		swimTime: '18:00',
-		releaseTime: new Date(`${swimDate}T10:00:00Z`)
-	});
-	if (!res.ok) throw new Error('seed event failed');
-	return res.eventId;
+	const week = await service.createWeek({ releaseTime: new Date(`${swimDate}T10:00:00Z`) });
+	if (!week.ok) throw new Error('seed week failed');
+	const added = await service.addSwim(week.weekId, { swimDate, swimTime: '18:00' }, now);
+	if (!added.ok) throw new Error('seed swim failed');
+	return { weekId: week.weekId, swimId: added.swimId };
 }
 
-describe.skipIf(!hasRealDb)('EventService.deleteEvent (real PostgreSQL)', () => {
+describe.skipIf(!hasRealDb)('EventService.deleteWeek (real PostgreSQL)', () => {
 	let sql: postgres.Sql;
 	const service = new EventService();
 
@@ -43,16 +41,16 @@ describe.skipIf(!hasRealDb)('EventService.deleteEvent (real PostgreSQL)', () => 
 
 	// Deleting an event succeeds, makes it unreadable, and cascades to its
 	// lanes, spots, claims, and share link (all gone).
-	it('deletes the event and cascades to lanes, spots, claims, and share link', async () => {
+	it('deletes the week and cascades to swims, lanes, spots, claims, and share link', async () => {
 		await truncateAll(sql);
-		const eventId = await seedEvent(service);
+		const { weekId, swimId } = await seedWeek(service);
 
-		// Give the event a share link and occupy one spot with a claim, so there
-		// is something for the cascade to remove.
-		const link = await service.getOrCreateShareLink(eventId);
+		// The week has a share link (created with it); occupy one spot with a claim
+		// so there is something for the cascade to remove.
+		const link = await service.getOrCreateShareLink(weekId);
 		expect(link.ok).toBe(true);
 
-		const lanes = await db.select({ id: lane.id }).from(lane).where(eq(lane.eventId, eventId));
+		const lanes = await db.select({ id: lane.id }).from(lane).where(eq(lane.swimId, swimId));
 		expect(lanes.length).toBeGreaterThan(0);
 
 		const [firstSpot] = await db
@@ -63,18 +61,18 @@ describe.skipIf(!hasRealDb)('EventService.deleteEvent (real PostgreSQL)', () => 
 
 		await db.insert(claim).values({
 			spotId: firstSpot.id,
-			signupEventId: eventId,
+			swimId,
 			status: 'confirmed',
 			memberId: `m-${randomUUID()}`,
 			memberDisplay: 'Member Under Cascade',
 			confirmedAt: new Date()
 		});
 
-		const result = await service.deleteEvent(eventId);
+		const result = await service.deleteWeek(weekId);
 		expect(result.ok).toBe(true);
 
-		// The event itself is gone.
-		const after = await service.getEventForAdmin(eventId);
+		// The week itself is gone.
+		const after = await service.getWeekForAdmin(weekId);
 		expect(after.ok).toBe(false);
 		if (!after.ok) expect(after.error).toBe('not_found');
 
@@ -82,7 +80,7 @@ describe.skipIf(!hasRealDb)('EventService.deleteEvent (real PostgreSQL)', () => 
 		const lanesAfter = await db
 			.select({ id: lane.id })
 			.from(lane)
-			.where(eq(lane.eventId, eventId));
+			.where(eq(lane.swimId, swimId));
 		expect(lanesAfter).toHaveLength(0);
 
 		const spotsAfter = await db
@@ -94,27 +92,27 @@ describe.skipIf(!hasRealDb)('EventService.deleteEvent (real PostgreSQL)', () => 
 		const claimsAfter = await db
 			.select({ id: claim.id })
 			.from(claim)
-			.where(eq(claim.signupEventId, eventId));
+			.where(eq(claim.swimId, swimId));
 		expect(claimsAfter).toHaveLength(0);
 
 		const linksAfter = await db
 			.select({ id: shareLink.id })
 			.from(shareLink)
-			.where(eq(shareLink.eventId, eventId));
+			.where(eq(shareLink.eventId, weekId));
 		expect(linksAfter).toHaveLength(0);
 	});
 
-	// Deleting an id that does not match any event is a not-found result.
-	it('returns not-found when the event id does not exist', async () => {
+	// Deleting an id that does not match any week is a not-found result.
+	it('returns not-found when the week id does not exist', async () => {
 		await truncateAll(sql);
-		const result = await service.deleteEvent(randomUUID());
+		const result = await service.deleteWeek(randomUUID());
 		expect(result.ok).toBe(false);
 		if (result.ok) return;
 		expect(result.error).toBe('not_found');
 	});
 });
 
-describe.skipIf(hasRealDb)('EventService.deleteEvent (no database configured)', () => {
+describe.skipIf(hasRealDb)('EventService.deleteWeek (no database configured)', () => {
 	it('skips DB-backed tests when no real database is configured', () => {
 		expect(hasRealDb).toBe(false);
 		console.info(skipReason);

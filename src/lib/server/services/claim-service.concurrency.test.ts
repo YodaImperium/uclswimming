@@ -59,25 +59,23 @@ describe.skipIf(!hasRealDb)('ClaimService capacity invariant under concurrency (
 		if (sql) await sql.end({ timeout: 5 });
 	});
 
-	async function seedOpenLane(
-		spotCount: number
-	): Promise<{ eventId: string; laneId: string }> {
+	async function seedOpenLane(spotCount: number): Promise<{ swimId: string; laneId: string }> {
 		const now = new Date();
 		const swim = new Date(now.getTime() + 365 * 86_400_000);
 		const swimDate = swim.toISOString().slice(0, 10);
-		const created = await events.createEvent({
-			swimDate,
-			swimTime: '18:00',
+		const week = await events.createWeek({
 			releaseTime: new Date(now.getTime() - 60_000) // already open
 		});
-		if (!created.ok) throw new Error('seed event failed');
-		const eventId = created.eventId;
-		const replaced = await events.replaceLaneConfiguration(eventId, [
+		if (!week.ok) throw new Error('seed week failed');
+		const added = await events.addSwim(week.weekId, { swimDate, swimTime: '18:00' }, now);
+		if (!added.ok) throw new Error('seed swim failed');
+		const swimId = added.swimId;
+		const replaced = await events.replaceLaneConfiguration(swimId, [
 			{ name: 'Lane A', spotCount }
 		]);
 		if (!replaced.ok) throw new Error('seed lane failed');
-		const [l] = await poolClient`select id from lane where event_id = ${eventId}`;
-		return { eventId, laneId: (l as { id: string }).id };
+		const [l] = await poolClient`select id from lane where swim_id = ${swimId}`;
+		return { swimId, laneId: (l as { id: string }).id };
 	}
 
 	/** Count ACTIVE claims (reserved-unexpired or confirmed) for a lane right now. */
@@ -104,12 +102,12 @@ describe.skipIf(!hasRealDb)('ClaimService capacity invariant under concurrency (
 			fc.asyncProperty(fc.integer({ min: 2, max: MAX_K }), async (k) => {
 				await truncateAll(sql);
 				const now = new Date();
-				const { eventId, laneId } = await seedOpenLane(1);
+				const { swimId, laneId } = await seedOpenLane(1);
 
 				// Fire k claims GENUINELY concurrently: build all promises first, then
 				// await them together so their transactions overlap in the database.
 				const attempts = Array.from({ length: k }, () =>
-					claims.fastClaim(eventId, laneId, identity(), now)
+					claims.fastClaim(swimId, laneId, identity(), now)
 				);
 				const results = await Promise.all(attempts);
 
@@ -154,10 +152,10 @@ describe.skipIf(!hasRealDb)('ClaimService capacity invariant under concurrency (
 				async (n, k) => {
 					await truncateAll(sql);
 					const now = new Date();
-					const { eventId, laneId } = await seedOpenLane(n);
+					const { swimId, laneId } = await seedOpenLane(n);
 
 					const attempts = Array.from({ length: k }, () =>
-						claims.fastClaim(eventId, laneId, identity(), now)
+						claims.fastClaim(swimId, laneId, identity(), now)
 					);
 					const results = await Promise.all(attempts);
 

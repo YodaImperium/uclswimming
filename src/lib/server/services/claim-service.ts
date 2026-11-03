@@ -23,7 +23,7 @@
 
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db as defaultDb } from '../db';
-import { claim, lane, signupEvent, spot } from '../db/schema';
+import { claim, lane, signupEvent, spot, swim } from '../db/schema';
 import type { AuthenticatedPrincipal } from '../auth/provider';
 import {
 	activeClaimCondition,
@@ -91,7 +91,7 @@ export type RemoveClaimResult =
  * every expected failure is returned, never thrown. The `spot_taken` variant is
  * the concurrency backstop (23505 on `one_active_claim_per_spot`) and
  * `already_claimed` the per-member backstop (23505 on
- * `one_active_claim_per_member_per_event`); both reuse the member-path mapping.
+ * `one_active_claim_per_swim_per_member`); both reuse the member-path mapping.
  */
 export type AddManualClaimResult =
 	| { ok: true; claimId: string; spotId: string; memberId: string }
@@ -123,7 +123,7 @@ export type MoveClaimResult =
  * Admin Req 3.2 — the namespace prefix guaranteeing a synthetic member id can
  * never equal an Entra `sub` (which is an opaque Entra-issued string, never
  * prefixed with `admin:`). It also disjoint-partitions synthetic ids from real
- * ones for the `one_active_claim_per_member_per_event` index.
+ * ones for the `one_active_claim_per_swim_per_member` index.
  */
 export const SYNTHETIC_MEMBER_PREFIX = 'admin:';
 
@@ -149,11 +149,11 @@ export const ALREADY_CLAIMED_CONFIRM_MESSAGE =
 	'You already hold a spot in this swim; your earlier spot was kept.';
 
 /**
- * The per-member partial unique index name used to distinguish its 23505 from
- * the per-spot index (`one_active_claim_per_spot`), which keeps mapping to
- * `spot_taken`.
+ * The per-member (per-swim) partial unique index name used to distinguish its
+ * 23505 from the per-spot index (`one_active_claim_per_spot`), which keeps
+ * mapping to `spot_taken`.
  */
-const PER_MEMBER_INDEX = 'one_active_claim_per_member_per_event';
+const PER_MEMBER_INDEX = 'one_active_claim_per_swim_per_member';
 
 export interface SweptClaim {
 	claimId: string;
@@ -190,7 +190,7 @@ export class ClaimService {
 	 * for a contested last spot exactly one attempt wins (Req 5.4).
 	 */
 	async fastClaim(
-		eventId: string,
+		swimId: string,
 		laneId: string,
 		identity: ClaimIdentity,
 		now: Date = new Date()
@@ -200,25 +200,27 @@ export class ClaimService {
 
 		try {
 			return await this.db.transaction(async (tx): Promise<FastClaimResult> => {
-				// (a) Hard release gate for everyone (Req 6.2 / 6.3). FOR SHARE keeps
-				// the event row stable for the duration of the transaction.
+				// (a) Hard release gate for everyone (Req 6.2 / 6.3). The release time
+				// lives on the WEEK, so join the swim to its week. FOR SHARE keeps the
+				// week row stable for the duration of the transaction.
 				const gate = await tx.execute<{ id: string }>(sql`
-					select ${signupEvent.id} as id
-					from ${signupEvent}
-					where ${signupEvent.id} = ${eventId}::uuid
+					select ${swim.id} as id
+					from ${swim}
+					join ${signupEvent} on ${signupEvent.id} = ${swim.eventId}
+					where ${swim.id} = ${swimId}::uuid
 					  and ${signupEvent.releaseTime} <= ${nowIso}::timestamptz
-					for share
+					for share of ${signupEvent}
 				`);
 				if (gate.length === 0) {
-					// Distinguish "event missing" from "not yet open" so callers can
+					// Distinguish "swim missing" from "not yet open" so callers can
 					// react precisely; both reserve nothing.
 					const exists = await tx
-						.select({ id: signupEvent.id })
-						.from(signupEvent)
-						.where(eq(signupEvent.id, eventId))
+						.select({ id: swim.id })
+						.from(swim)
+						.where(eq(swim.id, swimId))
 						.limit(1);
 					if (exists.length === 0) {
-						return { ok: false, error: 'not_found', message: 'Signup event not found' };
+						return { ok: false, error: 'not_found', message: 'Swim not found' };
 					}
 					return {
 						ok: false,
@@ -280,10 +282,10 @@ export class ClaimService {
 					.insert(claim)
 					.values({
 						spotId,
-						// Req 13: denormalize the event onto the claim so the per-member
-						// index applies. It is the eventId this transaction gated on, which
-						// is the event that owns the chosen spot's lane.
-						signupEventId: eventId,
+						// Req 13: denormalize the swim onto the claim so the per-member
+						// index applies. It is the swimId this transaction gated on, which
+						// is the swim that owns the chosen spot's lane.
+						swimId,
 						status: 'reserved',
 						memberId: identity.memberId,
 						memberDisplay: identity.memberDisplay,
@@ -299,9 +301,9 @@ export class ClaimService {
 			// (e) The partial unique index backstop. Distinguish WHICH invariant was
 			// violated by the constraint (index) name so the two collisions map to
 			// distinct outcomes, keeping both guarantees DB-enforced and race-proof:
-			//   - one_active_claim_per_member_per_event -> already_claimed (Req 13.2/13.3):
+			//   - one_active_claim_per_swim_per_member -> already_claimed (Req 13.2/13.3):
 			//     a real-identity (session) claim where the member already holds an
-			//     active claim in this event. Reserve nothing; the existing claim stands.
+			//     active claim in this swim. Reserve nothing; the existing claim stands.
 			//   - one_active_claim_per_spot (or unknown)  -> spot_taken (Req 5.1/5.2):
 			//     a concurrent claim already took this spot. Reserve nothing; availability
 			//     unchanged.
@@ -353,8 +355,8 @@ export class ClaimService {
 
 		// Attempt the bind: reserved + unexpired -> confirmed, binding the real
 		// identity. If binding `member_id = principal.id` would create a SECOND
-		// active claim for this member in the event, the UPDATE violates
-		// `one_active_claim_per_member_per_event` and raises 23505 (Req 13.4).
+		// active claim for this member in the swim, the UPDATE violates
+		// `one_active_claim_per_swim_per_member` and raises 23505 (Req 13.4).
 		let updated: { id: string }[];
 		try {
 			updated = await this.db
@@ -377,7 +379,7 @@ export class ClaimService {
 				.returning({ id: claim.id });
 		} catch (err) {
 			// Req 13.4: binding the identity would duplicate the member's active
-			// claim in this event. Do NOT confirm. Release THIS just-reserved spot in
+			// claim in this swim. Do NOT confirm. Release THIS just-reserved spot in
 			// a fresh statement (the failing UPDATE aborted its own transaction), keep
 			// the member's existing active claim, and return already_claimed.
 			if (isUniqueViolation(err) && constraintName(err) === PER_MEMBER_INDEX) {
@@ -420,7 +422,7 @@ export class ClaimService {
 	 * transaction, run the SAME free-spot selection `fastClaim` uses — but with NO
 	 * release-time gate (the single behavioral difference from the member path,
 	 * Admin Req 3.5):
-	 *   (a) Verify the lane exists under this event, else `not_found` reserving
+	 *   (a) Verify the lane exists under this swim, else `not_found` reserving
 	 *       nothing (Admin Req 3.8).
 	 *   (b) Pick ONE free spot in the lane via the lazy-expiry "free" predicate +
 	 *       FOR UPDATE SKIP LOCKED LIMIT 1, ordered by position — identical to
@@ -435,15 +437,15 @@ export class ClaimService {
 	 *
 	 * A 23505 unique-violation is mapped exactly as fastClaim does via the shared
 	 * isUniqueViolation/constraintName helpers:
-	 *   - one_active_claim_per_member_per_event -> already_claimed (Admin Req 3.7):
-	 *     the member id already holds an active claim in this event. (A fresh
+	 *   - one_active_claim_per_swim_per_member -> already_claimed (Admin Req 3.7):
+	 *     the member id already holds an active claim in this swim. (A fresh
 	 *     synthetic id never triggers this naturally; it is the invariant backstop.)
 	 *   - one_active_claim_per_spot (or unknown)  -> spot_taken (Admin Req 5.1):
 	 *     a concurrent writer took the last free spot; the per-spot backstop keeps
 	 *     capacity intact.
 	 */
 	async addManualClaim(
-		eventId: string,
+		swimId: string,
 		laneId: string,
 		displayName: string,
 		now: Date = new Date()
@@ -460,15 +462,15 @@ export class ClaimService {
 
 		try {
 			return await this.db.transaction(async (tx): Promise<AddManualClaimResult> => {
-				// (a) Verify the lane exists under this event. NO release-time gate is
+				// (a) Verify the lane exists under this swim. NO release-time gate is
 				// checked here (override, Admin Req 3.5). Not found -> reserve nothing.
 				const laneExists = await tx
 					.select({ id: lane.id })
 					.from(lane)
-					.where(and(eq(lane.id, laneId), eq(lane.eventId, eventId)))
+					.where(and(eq(lane.id, laneId), eq(lane.swimId, swimId)))
 					.limit(1);
 				if (laneExists.length === 0) {
-					return { ok: false, error: 'not_found', message: 'Lane not found in this event' };
+					return { ok: false, error: 'not_found', message: 'Lane not found in this swim' };
 				}
 
 				// (b) Pick one free spot and LOCK it — identical selection to fastClaim:
@@ -517,7 +519,7 @@ export class ClaimService {
 					.insert(claim)
 					.values({
 						spotId,
-						signupEventId: eventId,
+						swimId,
 						status: 'confirmed',
 						memberId,
 						memberDisplay: trimmedDisplay,
@@ -557,31 +559,31 @@ export class ClaimService {
 	 * both perform the release and distinguish its two rejection cases:
 	 *
 	 *   UPDATE claim SET status = 'released'
-	 *    WHERE id = :claimId AND signup_event_id = :eventId
+	 *    WHERE id = :claimId AND swim_id = :swimId
 	 *      AND status IN ('reserved','confirmed')
 	 *   RETURNING id, spot_id;
 	 *
 	 *   - 1 row  -> the claim was active and is now `released`. Its spot leaves the
 	 *     `one_active_claim_per_spot` predicate and is immediately free, raising the
 	 *     lane's availability by one (Admin Req 2.1, 2.2). Because `released` also
-	 *     leaves the `one_active_claim_per_member_per_event` predicate, the member
-	 *     may claim again in the event (Admin Req 2.3).
-	 *   - 0 rows -> disambiguate with a follow-up read scoped to the event:
-	 *       * the claim id does not exist in this event -> `not_found` (Admin Req 2.4);
+	 *     leaves the `one_active_claim_per_swim_per_member` predicate, the member
+	 *     may claim again in the swim (Admin Req 2.3).
+	 *   - 0 rows -> disambiguate with a follow-up read scoped to the swim:
+	 *       * the claim id does not exist in this swim -> `not_found` (Admin Req 2.4);
 	 *       * the claim exists but is already `released`  -> `not_active` (Admin Req 2.5).
 	 *
 	 * No release-time gate is checked (none is relevant to a release), and no
 	 * capacity or per-member concern arises because a release only FREES resources.
 	 */
-	async removeClaim(eventId: string, claimId: string): Promise<RemoveClaimResult> {
-		// Guarded release: flip an active claim to `released`, scoped to the event.
+	async removeClaim(swimId: string, claimId: string): Promise<RemoveClaimResult> {
+		// Guarded release: flip an active claim to `released`, scoped to the swim.
 		const released = await this.db
 			.update(claim)
 			.set({ status: 'released' })
 			.where(
 				and(
 					eq(claim.id, claimId),
-					eq(claim.signupEventId, eventId),
+					eq(claim.swimId, swimId),
 					inArray(claim.status, ['reserved', 'confirmed'])
 				)
 			)
@@ -592,18 +594,79 @@ export class ClaimService {
 			return { ok: true, claimId: row.id, spotId: row.spotId };
 		}
 
-		// 0 rows: either the claim is absent from this event, or it exists but is
-		// not active (already released). An event-scoped read tells the two apart.
+		// 0 rows: either the claim is absent from this swim, or it exists but is
+		// not active (already released). A swim-scoped read tells the two apart.
 		const existing = await this.db
 			.select({ id: claim.id })
 			.from(claim)
-			.where(and(eq(claim.id, claimId), eq(claim.signupEventId, eventId)))
+			.where(and(eq(claim.id, claimId), eq(claim.swimId, swimId)))
 			.limit(1);
 
 		if (existing.length === 0) {
-			return { ok: false, error: 'not_found', message: 'Claim not found in this event' };
+			return { ok: false, error: 'not_found', message: 'Claim not found in this swim' };
 		}
 		return { ok: false, error: 'not_active', message: 'This claim is not active.' };
+	}
+
+	/**
+	 * Member-facing: the member's active claims across a whole week, one per swim
+	 * at most (enforced by `one_active_claim_per_swim_per_member`). Returns, per
+	 * swim, the lane and claim id so the claim page can show "you're signed up
+	 * here" and offer a cancel button on that lane. The member id is a verified
+	 * session identity, never a client-supplied value.
+	 */
+	async memberActiveClaimsForWeek(
+		weekId: string,
+		memberId: string,
+		now: Date = new Date()
+	): Promise<{ swimId: string; laneId: string; claimId: string }[]> {
+		const rows = await this.db
+			.select({
+				swimId: claim.swimId,
+				laneId: spot.laneId,
+				claimId: claim.id
+			})
+			.from(claim)
+			.innerJoin(spot, eq(spot.id, claim.spotId))
+			.innerJoin(swim, eq(swim.id, claim.swimId))
+			.where(
+				and(
+					eq(swim.eventId, weekId),
+					eq(claim.memberId, memberId),
+					activeClaimCondition(now)
+				)
+			);
+		return rows.map((r) => ({ swimId: r.swimId, laneId: r.laneId, claimId: r.claimId }));
+	}
+
+	/**
+	 * Member-facing: release the member's OWN active claim in a swim (cancel my
+	 * spot). Scoped by (swimId, memberId) — the member id comes from the verified
+	 * session, so a user can only ever release their own claim. Flips the claim to
+	 * `released`, which frees the spot and lifts the per-member rule, so the
+	 * member can sign up again afterwards.
+	 */
+	async releaseOwnClaim(
+		swimId: string,
+		memberId: string,
+		now: Date = new Date()
+	): Promise<RemoveClaimResult> {
+		const released = await this.db
+			.update(claim)
+			.set({ status: 'released' })
+			.where(
+				and(
+					eq(claim.swimId, swimId),
+					eq(claim.memberId, memberId),
+					activeClaimCondition(now)
+				)
+			)
+			.returning({ id: claim.id, spotId: claim.spotId });
+
+		if (released.length > 0) {
+			return { ok: true, claimId: released[0].id, spotId: released[0].spotId };
+		}
+		return { ok: false, error: 'not_found', message: 'You do not hold a spot in this swim.' };
 	}
 
 	/**
@@ -612,11 +675,11 @@ export class ClaimService {
 	 * its identity (status, member_id, member_display); only its spot_id changes.
 	 *
 	 * In ONE transaction with NO release-time gate (override, Admin Req 4.4):
-	 *   (a) Load the claim scoped to the event FOR UPDATE. No row -> `not_found`
+	 *   (a) Load the claim scoped to the swim FOR UPDATE. No row -> `not_found`
 	 *       (Admin Req 4.6). If its status is not active — released, OR reserved
 	 *       with expires_at <= now under the shared lazy-expiry rule — -> `not_active`
 	 *       (Admin Req 4.5). Capture its current spot_id as `fromSpotId`.
-	 *   (b) Verify the target lane exists under this event. No row -> `not_found`
+	 *   (b) Verify the target lane exists under this swim. No row -> `not_found`
 	 *       (Admin Req 4.6).
 	 *   (c) Pick ONE free spot in the TARGET lane with the IDENTICAL selection
 	 *       addManualClaim/fastClaim use: the lazy-expiry "free" predicate +
@@ -640,12 +703,12 @@ export class ClaimService {
 	 * A 23505 on `one_active_claim_per_spot` -> `spot_taken`: the concurrency
 	 * backstop on the last free target spot (Admin Req 4.7), mapped via the same
 	 * isUniqueViolation/constraintName helpers the other methods use. Because the
-	 * spot_id move keeps the SAME row, signup_event_id and member_id are unchanged
-	 * and the `one_active_claim_per_member_per_event` index is unaffected (the
-	 * member already held exactly one active claim and still does).
+	 * spot_id move keeps the SAME row, swim_id and member_id are unchanged and the
+	 * `one_active_claim_per_swim_per_member` index is unaffected (the member
+	 * already held exactly one active claim and still does).
 	 */
 	async moveClaim(
-		eventId: string,
+		swimId: string,
 		claimId: string,
 		targetLaneId: string,
 		now: Date = new Date()
@@ -654,7 +717,7 @@ export class ClaimService {
 
 		try {
 			return await this.db.transaction(async (tx): Promise<MoveClaimResult> => {
-				// (a) Load the claim scoped to the event and LOCK it. No release-time
+				// (a) Load the claim scoped to the swim and LOCK it. No release-time
 				// gate is checked here (override, Admin Req 4.4).
 				const claimRows = await tx.execute<{
 					id: string;
@@ -668,13 +731,13 @@ export class ClaimService {
 					       ${claim.expiresAt} as expires_at
 					from ${claim}
 					where ${claim.id} = ${claimId}::uuid
-					  and ${claim.signupEventId} = ${eventId}::uuid
+					  and ${claim.swimId} = ${swimId}::uuid
 					for update
 				`);
 
-				// No such claim in this event -> not_found (Admin Req 4.6).
+				// No such claim in this swim -> not_found (Admin Req 4.6).
 				if (claimRows.length === 0) {
-					return { ok: false, error: 'not_found', message: 'Claim not found in this event' };
+					return { ok: false, error: 'not_found', message: 'Claim not found in this swim' };
 				}
 
 				const loaded = claimRows[0];
@@ -693,15 +756,15 @@ export class ClaimService {
 					return { ok: false, error: 'not_active', message: 'This claim is not active.' };
 				}
 
-				// (b) Verify the target lane exists under this event -> else not_found
-				// (Admin Req 4.6).
+				// (b) Verify the target lane exists under this SWIM (a move stays within
+				// one swim) -> else not_found (Admin Req 4.6).
 				const targetLane = await tx
 					.select({ id: lane.id })
 					.from(lane)
-					.where(and(eq(lane.id, targetLaneId), eq(lane.eventId, eventId)))
+					.where(and(eq(lane.id, targetLaneId), eq(lane.swimId, swimId)))
 					.limit(1);
 				if (targetLane.length === 0) {
-					return { ok: false, error: 'not_found', message: 'Lane not found in this event' };
+					return { ok: false, error: 'not_found', message: 'Lane not found in this swim' };
 				}
 
 				// (c) Pick one free spot in the TARGET lane and LOCK it — identical
@@ -768,7 +831,7 @@ export class ClaimService {
 		} catch (err) {
 			// 23505 backstop, mapped via the same isUniqueViolation/constraintName
 			// helpers the other methods use. A re-point keeps the SAME row, so
-			// signup_event_id and member_id are unchanged and the per-member index
+			// swim_id and member_id are unchanged and the per-member index
 			// cannot be violated here; the only reachable collision is the per-spot
 			// index on the last free target spot taken by a concurrent writer ->
 			// spot_taken (Admin Req 4.7 / 5.1).
@@ -784,16 +847,16 @@ export class ClaimService {
 	}
 
 	/**
-	 * Req 3.3, 5.3 — per-lane available counts under the shared lazy-expiry rule.
-	 * An expired `reserved` claim is NOT active, so its spot is immediately
-	 * available again (Req 4.4) with no dependency on the sweep. This mirrors
-	 * EventService.laneAvailability exactly so the two services agree.
+	 * Req 3.3, 5.3 — per-lane available counts FOR ONE SWIM under the shared
+	 * lazy-expiry rule. An expired `reserved` claim is NOT active, so its spot is
+	 * immediately available again (Req 4.4) with no dependency on the sweep. This
+	 * mirrors EventService.laneAvailability exactly so the two services agree.
 	 */
-	async availability(eventId: string, now: Date = new Date()): Promise<LaneAvailability[]> {
+	async availability(swimId: string, now: Date = new Date()): Promise<LaneAvailability[]> {
 		const lanes = await this.db
 			.select({ id: lane.id, name: lane.name, spotCount: lane.spotCount })
 			.from(lane)
-			.where(eq(lane.eventId, eventId));
+			.where(eq(lane.swimId, swimId));
 		if (lanes.length === 0) return [];
 
 		const laneIds = lanes.map((l) => l.id);
@@ -880,7 +943,7 @@ function isUniqueViolation(err: unknown): boolean {
  *
  * Distinguishing by name lets a per-spot collision (`one_active_claim_per_spot`)
  * map to `spot_taken` while a per-member collision
- * (`one_active_claim_per_member_per_event`) maps to `already_claimed`, keeping
+ * (`one_active_claim_per_swim_per_member`) maps to `already_claimed`, keeping
  * BOTH guarantees DB-enforced and race-proof (Req 5.1/5.2 vs Req 13.2/13.3).
  */
 function constraintName(err: unknown): string | undefined {

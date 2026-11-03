@@ -33,29 +33,24 @@ function identity(): ClaimIdentity {
  * Create an event whose release time is already in the past (so claims are
  * allowed) with a single custom lane of `spotCount` spots. Returns ids.
  */
-async function seedOpenEvent(
+async function seedOpenSwim(
 	events: EventService,
 	spotCount: number,
 	now: Date
-): Promise<{ eventId: string; laneId: string }> {
+): Promise<{ swimId: string; laneId: string }> {
 	const swim = new Date(now.getTime() + 365 * 86_400_000);
 	const swimDate = swim.toISOString().slice(0, 10);
-	const created = await events.createEvent(
-		{
-			swimDate,
-			swimTime: '18:00',
-			releaseTime: new Date(now.getTime() - 60_000)
-		},
-		now
-	);
-	if (!created.ok) throw new Error('seed event failed: ' + JSON.stringify(created));
-	const eventId = created.eventId;
+	const week = await events.createWeek({ releaseTime: new Date(now.getTime() - 60_000) });
+	if (!week.ok) throw new Error("seed week failed: " + JSON.stringify(week));
+	const added = await events.addSwim(week.weekId, { swimDate, swimTime: '18:00' }, now);
+	if (!added.ok) throw new Error("seed swim failed: " + JSON.stringify(added));
+	const swimId = added.swimId;
 
-	const replaced = await events.replaceLaneConfiguration(eventId, [{ name: 'Lane A', spotCount }]);
+	const replaced = await events.replaceLaneConfiguration(swimId, [{ name: 'Lane A', spotCount }]);
 	if (!replaced.ok) throw new Error('seed lane failed: ' + JSON.stringify(replaced));
 
-	const [l] = await db.select({ id: lane.id }).from(lane).where(eq(lane.eventId, eventId));
-	return { eventId, laneId: l.id };
+	const [l] = await db.select({ id: lane.id }).from(lane).where(eq(lane.swimId, swimId));
+	return { swimId, laneId: l.id };
 }
 
 /** Snapshot every claim row's (id, status, spotId) for an unchanged assertion. */
@@ -86,16 +81,16 @@ describe.skipIf(!hasRealDb)('ClaimService.removeClaim rejection scenarios (real 
 	it('Admin Req 2.4: removing a nonexistent claim id returns not_found with no change', async () => {
 		await truncateAll(sql);
 		const now = new Date();
-		const { eventId, laneId } = await seedOpenEvent(events, 2, now);
+		const { swimId, laneId } = await seedOpenSwim(events, 2, now);
 
 		// Seed one real active claim so we can prove it is left untouched.
-		const seeded = await claims.fastClaim(eventId, laneId, identity(), now);
+		const seeded = await claims.fastClaim(swimId, laneId, identity(), now);
 		expect(seeded.ok).toBe(true);
 
 		const before = await snapshotClaims();
 
 		// A random uuid that is not any existing claim id.
-		const res = await claims.removeClaim(eventId, randomUUID());
+		const res = await claims.removeClaim(swimId, randomUUID());
 		expect(res.ok).toBe(false);
 		if (res.ok) return;
 		expect(res.error).toBe('not_found');
@@ -110,18 +105,18 @@ describe.skipIf(!hasRealDb)('ClaimService.removeClaim rejection scenarios (real 
 	it('Admin Req 2.4: removing a claim scoped to the wrong event returns not_found with no change', async () => {
 		await truncateAll(sql);
 		const now = new Date();
-		const eventA = await seedOpenEvent(events, 2, now);
-		const eventB = await seedOpenEvent(events, 2, now);
+		const swimA = await seedOpenSwim(events, 2, now);
+		const swimB = await seedOpenSwim(events, 2, now);
 
 		// A real active claim lives in event A.
-		const seeded = await claims.fastClaim(eventA.eventId, eventA.laneId, identity(), now);
+		const seeded = await claims.fastClaim(swimA.swimId, swimA.laneId, identity(), now);
 		expect(seeded.ok).toBe(true);
 		if (!seeded.ok) return;
 
 		const before = await snapshotClaims();
 
 		// Try to remove event A's claim id but scoped to event B.
-		const res = await claims.removeClaim(eventB.eventId, seeded.claimId);
+		const res = await claims.removeClaim(swimB.swimId, seeded.claimId);
 		expect(res.ok).toBe(false);
 		if (res.ok) return;
 		expect(res.error).toBe('not_found');
@@ -141,14 +136,14 @@ describe.skipIf(!hasRealDb)('ClaimService.removeClaim rejection scenarios (real 
 	it('Admin Req 2.5: removing an already-released claim returns not_active with no change', async () => {
 		await truncateAll(sql);
 		const now = new Date();
-		const { eventId, laneId } = await seedOpenEvent(events, 2, now);
+		const { swimId, laneId } = await seedOpenSwim(events, 2, now);
 
 		// Create an active claim, then release it once (the legitimate path).
-		const seeded = await claims.fastClaim(eventId, laneId, identity(), now);
+		const seeded = await claims.fastClaim(swimId, laneId, identity(), now);
 		expect(seeded.ok).toBe(true);
 		if (!seeded.ok) return;
 
-		const firstRemove = await claims.removeClaim(eventId, seeded.claimId);
+		const firstRemove = await claims.removeClaim(swimId, seeded.claimId);
 		expect(firstRemove.ok).toBe(true);
 
 		// The claim is now released; snapshot after the legitimate release.
@@ -157,7 +152,7 @@ describe.skipIf(!hasRealDb)('ClaimService.removeClaim rejection scenarios (real 
 		expect(before[0].status).toBe('released');
 
 		// A second remove of the now-released claim must be rejected as not_active.
-		const res = await claims.removeClaim(eventId, seeded.claimId);
+		const res = await claims.removeClaim(swimId, seeded.claimId);
 		expect(res.ok).toBe(false);
 		if (res.ok) return;
 		expect(res.error).toBe('not_active');

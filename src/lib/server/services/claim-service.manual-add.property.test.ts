@@ -46,28 +46,28 @@ function identity(): ClaimIdentity {
 }
 
 /**
- * Create an OPEN event (release time already in the past) with a single custom
- * lane of `spotCount` spots. Returns the event and lane ids.
+ * Create an OPEN swim (its week's release time already in the past) with a
+ * single custom lane of `spotCount` spots. Returns the swim and lane ids.
  */
-async function seedOpenEvent(
+async function seedOpenSwim(
 	events: EventService,
 	spotCount: number,
 	now: Date
-): Promise<{ eventId: string; laneId: string }> {
-	const swim = new Date(now.getTime() + 365 * 86_400_000);
-	const swimDate = swim.toISOString().slice(0, 10);
-	const created = await events.createEvent(
-		{ swimDate, swimTime: '18:00', releaseTime: new Date(now.getTime() - 60_000) },
-		now
-	);
-	if (!created.ok) throw new Error('seed event failed: ' + JSON.stringify(created));
-	const eventId = created.eventId;
+): Promise<{ swimId: string; laneId: string }> {
+	const swimDt = new Date(now.getTime() + 365 * 86_400_000);
+	const swimDate = swimDt.toISOString().slice(0, 10);
+	const week = await events.createWeek({ releaseTime: new Date(now.getTime() - 60_000) });
+	if (!week.ok) throw new Error('seed week failed: ' + JSON.stringify(week));
 
-	const replaced = await events.replaceLaneConfiguration(eventId, [{ name: 'Lane A', spotCount }]);
+	const added = await events.addSwim(week.weekId, { swimDate, swimTime: '18:00' }, now);
+	if (!added.ok) throw new Error('seed swim failed: ' + JSON.stringify(added));
+	const swimId = added.swimId;
+
+	const replaced = await events.replaceLaneConfiguration(swimId, [{ name: 'Lane A', spotCount }]);
 	if (!replaced.ok) throw new Error('seed lane failed: ' + JSON.stringify(replaced));
 
-	const [l] = await db.select({ id: lane.id }).from(lane).where(eq(lane.eventId, eventId));
-	return { eventId, laneId: l.id };
+	const [l] = await db.select({ id: lane.id }).from(lane).where(eq(lane.swimId, swimId));
+	return { swimId, laneId: l.id };
 }
 
 // ---------------------------------------------------------------------------
@@ -146,10 +146,10 @@ describe.skipIf(!hasRealDb)('ClaimService.addManualClaim properties (real Postgr
 		return Number(rows[0].n);
 	}
 
-	/** Count ALL claim rows in an event, regardless of status. */
-	async function totalClaims(eventId: string): Promise<number> {
+	/** Count ALL claim rows in a swim, regardless of status. */
+	async function totalClaims(swimId: string): Promise<number> {
 		const rows = await sql<{ n: number }[]>`
-			select count(*)::int as n from claim where signup_event_id = ${eventId}
+			select count(*)::int as n from claim where swim_id = ${swimId}
 		`;
 		return Number(rows[0].n);
 	}
@@ -173,17 +173,17 @@ describe.skipIf(!hasRealDb)('ClaimService.addManualClaim properties (real Postgr
 				async (spotCount, preFillRequested, core) => {
 					await truncateAll(sql);
 					const now = new Date();
-					const { eventId, laneId } = await seedOpenEvent(events, spotCount, now);
+					const { swimId, laneId } = await seedOpenSwim(events, spotCount, now);
 
 					// Pre-fill some spots, always leaving at least one free spot.
 					const preFill = Math.min(preFillRequested, spotCount - 1);
 					for (let i = 0; i < preFill; i++) {
-						const r = await claims.fastClaim(eventId, laneId, identity(), now);
+						const r = await claims.fastClaim(swimId, laneId, identity(), now);
 						expect(r.ok).toBe(true);
 						if (!r.ok) return;
 					}
 
-					const availBefore = (await claims.availability(eventId, now)).find(
+					const availBefore = (await claims.availability(swimId, now)).find(
 						(l) => l.laneId === laneId
 					)!.available;
 					expect(availBefore).toBe(spotCount - preFill);
@@ -192,7 +192,7 @@ describe.skipIf(!hasRealDb)('ClaimService.addManualClaim properties (real Postgr
 					// Submit the display name with surrounding whitespace — the stored
 					// name must be the trimmed value (Req 3.1).
 					const entered = `  ${core}  `;
-					const res = await claims.addManualClaim(eventId, laneId, entered, now);
+					const res = await claims.addManualClaim(swimId, laneId, entered, now);
 					expect(res.ok).toBe(true);
 					if (!res.ok) return;
 
@@ -223,7 +223,7 @@ describe.skipIf(!hasRealDb)('ClaimService.addManualClaim properties (real Postgr
 					expect(await activeOnSpot(res.spotId, now)).toBe(1);
 
 					// The lane's available count fell by exactly one.
-					const availAfter = (await claims.availability(eventId, now)).find(
+					const availAfter = (await claims.availability(swimId, now)).find(
 						(l) => l.laneId === laneId
 					)!.available;
 					expect(availAfter).toBe(availBefore - 1);
@@ -256,19 +256,19 @@ describe.skipIf(!hasRealDb)('ClaimService.addManualClaim properties (real Postgr
 					const now = new Date();
 					// A lane with plenty of room so capacity never interferes: the ONLY
 					// thing that can reject is display-name validation.
-					const { eventId, laneId } = await seedOpenEvent(events, 4, now);
+					const { swimId, laneId } = await seedOpenSwim(events, 4, now);
 
 					const entered = `${lead}${core}${trail}`;
 					const trimmedLen = entered.trim().length;
 					const shouldAccept = trimmedLen >= DISPLAY_NAME_MIN && trimmedLen <= DISPLAY_NAME_MAX;
 
-					const res = await claims.addManualClaim(eventId, laneId, entered, now);
+					const res = await claims.addManualClaim(swimId, laneId, entered, now);
 
 					if (shouldAccept) {
 						expect(res.ok).toBe(true);
 						if (!res.ok) return;
 						// Exactly one claim created, storing the trimmed name.
-						expect(await totalClaims(eventId)).toBe(1);
+						expect(await totalClaims(swimId)).toBe(1);
 						const [row] = await db
 							.select({ memberDisplay: claim.memberDisplay })
 							.from(claim)
@@ -281,7 +281,7 @@ describe.skipIf(!hasRealDb)('ClaimService.addManualClaim properties (real Postgr
 						if (res.error !== 'validation') return;
 						expect(res.fieldErrors.some((e) => e.field === 'displayName')).toBe(true);
 						// Nothing was created.
-						expect(await totalClaims(eventId)).toBe(0);
+						expect(await totalClaims(swimId)).toBe(0);
 					}
 				}
 			),
@@ -301,33 +301,33 @@ describe.skipIf(!hasRealDb)('ClaimService.addManualClaim properties (real Postgr
 				async (spotCount) => {
 					await truncateAll(sql);
 					const now = new Date();
-					const { eventId, laneId } = await seedOpenEvent(events, spotCount, now);
+					const { swimId, laneId } = await seedOpenSwim(events, spotCount, now);
 
 					// Fill EVERY spot with an active claim (distinct members).
 					for (let i = 0; i < spotCount; i++) {
-						const r = await claims.fastClaim(eventId, laneId, identity(), now);
+						const r = await claims.fastClaim(swimId, laneId, identity(), now);
 						expect(r.ok).toBe(true);
 						if (!r.ok) return;
 					}
 
-					const availBefore = (await claims.availability(eventId, now)).find(
+					const availBefore = (await claims.availability(swimId, now)).find(
 						(l) => l.laneId === laneId
 					)!.available;
 					expect(availBefore).toBe(0);
 
-					const before = await totalClaims(eventId);
+					const before = await totalClaims(swimId);
 
 					// A manual add with a perfectly valid name must still be rejected.
-					const res = await claims.addManualClaim(eventId, laneId, 'Jane Doe', now);
+					const res = await claims.addManualClaim(swimId, laneId, 'Jane Doe', now);
 					expect(res.ok).toBe(false);
 					if (res.ok) return;
 					expect(res.error).toBe('lane_full');
 
 					// No claim was created: the total is unchanged.
-					expect(await totalClaims(eventId)).toBe(before);
+					expect(await totalClaims(swimId)).toBe(before);
 
 					// Availability is still zero.
-					const availAfter = (await claims.availability(eventId, now)).find(
+					const availAfter = (await claims.availability(swimId, now)).find(
 						(l) => l.laneId === laneId
 					)!.available;
 					expect(availAfter).toBe(0);

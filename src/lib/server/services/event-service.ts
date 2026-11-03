@@ -1,19 +1,21 @@
 // src/lib/server/services/event-service.ts
 //
 // EventService — the only code (together with the other services) that touches
-// the database for signup-event, lane, spot, share-link, and admin-view logic.
+// the database for week, swim, lane, spot, share-link, and admin-view logic.
 //
-// Covers Requirements 1 (create event), 2 (lane configuration), 3 (share links)
-// and 6.5 (admin occupied-spot view). Inputs are validated with Zod and expected
-// failures are returned as discriminated results ({ ok: true, ... } |
-// { ok: false, error }) rather than thrown, per the design's Error Handling
-// section. All multi-row writes run inside a single transaction.
+// The model is: WEEK (signup_event, holds the single release time that gates the
+// whole week) -> SWIM (a dated, timed session) -> LANE -> SPOT -> CLAIM. Covers
+// Requirements 1 (create week / add swims), 2 (lane configuration, per swim), 3
+// (share links, per week) and 6.5 (admin occupied-spot view). Inputs are
+// validated with Zod and expected failures are returned as discriminated results
+// ({ ok: true, ... } | { ok: false, error }) rather than thrown, per the
+// design's Error Handling section. All multi-row writes run in one transaction.
 
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { db as defaultDb } from '../db';
-import { claim, lane, shareLink, signupEvent, spot } from '../db/schema';
+import { claim, lane, shareLink, signupEvent, spot, swim } from '../db/schema';
 
 /** The Drizzle database handle type (shared singleton or a transaction). */
 export type Database = typeof defaultDb;
@@ -26,9 +28,18 @@ export interface FieldError {
 	message: string;
 }
 
-export type CreateEventResult =
-	| { ok: true; eventId: string }
+export type CreateWeekResult =
+	| { ok: true; weekId: string }
 	| { ok: false; error: 'validation'; fieldErrors: FieldError[] };
+
+export type AddSwimResult =
+	| { ok: true; swimId: string }
+	| { ok: false; error: 'validation'; fieldErrors: FieldError[] }
+	| { ok: false; error: 'not_found'; message: string };
+
+export type RemoveSwimResult =
+	| { ok: true }
+	| { ok: false; error: 'not_found'; message: string };
 
 export type ReplaceLaneConfigResult =
 	| { ok: true }
@@ -46,11 +57,37 @@ export interface LaneAvailability {
 	available: number;
 }
 
+/** A member who has signed up for a lane (public attendee-list view). */
+export interface LaneOccupant {
+	display: string;
+	adminAdded: boolean;
+}
+
+export interface LaneWithOccupants extends LaneAvailability {
+	occupants: LaneOccupant[];
+}
+
+/** A swim summarized for the public claim page, with its lanes' availability. */
+export interface SwimAvailability {
+	swimId: string;
+	swimDate: string;
+	swimTime: string;
+	lanes: LaneAvailability[];
+}
+
+/** A swim with per-lane occupant lists (public attendee view). */
+export interface SwimWithOccupants {
+	swimId: string;
+	swimDate: string;
+	swimTime: string;
+	lanes: LaneWithOccupants[];
+}
+
 export type ResolveShareLinkResult =
 	| {
 			ok: true;
-			event: { id: string; swimDate: string; swimTime: string; releaseTime: Date };
-			lanes: LaneAvailability[];
+			week: { id: string; releaseTime: Date };
+			swims: SwimWithOccupants[];
 	  }
 	| { ok: false; error: 'not_found'; message: string };
 
@@ -72,22 +109,34 @@ export interface AdminLaneView {
 	spots: AdminSpotView[];
 }
 
-export type DeleteEventResult = { ok: true } | { ok: false; error: 'not_found'; message: string };
+/** A swim with its lanes projected for the admin management view. */
+export interface AdminSwimView {
+	swimId: string;
+	swimDate: string;
+	swimTime: string;
+	lanes: AdminLaneView[];
+}
 
-export type GetEventForAdminResult =
+export type DeleteWeekResult = { ok: true } | { ok: false; error: 'not_found'; message: string };
+
+export type GetWeekForAdminResult =
 	| {
 			ok: true;
-			event: { id: string; swimDate: string; swimTime: string; releaseTime: Date };
-			lanes: AdminLaneView[];
+			week: { id: string; releaseTime: Date };
+			swims: AdminSwimView[];
 	  }
 	| { ok: false; error: 'not_found'; message: string };
 
-/** A signup event summarized for the admin index listing. */
-export interface EventListItem {
+/** A week summarized for the admin index listing. */
+export interface WeekListItem {
 	id: string;
-	swimDate: string;
-	swimTime: string;
 	releaseTime: Date;
+	/** Number of swims in the week. */
+	swimCount: number;
+	/** Earliest swim date (YYYY-MM-DD) in the week, or null when the week has no swims. */
+	firstSwimDate: string | null;
+	/** Latest swim date (YYYY-MM-DD) in the week, or null when the week has no swims. */
+	lastSwimDate: string | null;
 }
 
 // --- Validation schemas -----------------------------------------------------
@@ -104,7 +153,7 @@ function todayUtc(now: Date): string {
 
 /**
  * Parse a combined swim date + time (interpreted as UTC) into a Date, so it can
- * be compared with the release time. Mirrors the DB `release_before_swim` CHECK.
+ * be compared with the week's release time.
  *
  * Exported so HomePageService uses the EXACT same UTC convention
  * (`${swimDate}T${swimTime}Z`) when comparing swim datetimes with `now`,
@@ -115,7 +164,15 @@ export function combinedSwimDatetime(swimDate: string, swimTime: string): Date {
 	return new Date(`${swimDate}T${time}Z`);
 }
 
-const createEventSchema = z.object({
+const createWeekSchema = z.object({
+	releaseTime: z
+		.union([z.string(), z.date()], { error: 'release time is required' })
+		.refine((v) => (v instanceof Date ? !isNaN(v.getTime()) : v.trim().length > 0), {
+			message: 'release time is required'
+		})
+});
+
+const addSwimSchema = z.object({
 	swimDate: z
 		.string({ error: 'swim date is required' })
 		.trim()
@@ -125,18 +182,16 @@ const createEventSchema = z.object({
 		.string({ error: 'swim time is required' })
 		.trim()
 		.min(1, 'swim time is required')
-		.regex(timeOfDay, 'swim time must be a time of day (HH:MM)'),
-	releaseTime: z
-		.union([z.string(), z.date()], { error: 'release time is required' })
-		.refine((v) => (v instanceof Date ? !isNaN(v.getTime()) : v.trim().length > 0), {
-			message: 'release time is required'
-		})
+		.regex(timeOfDay, 'swim time must be a time of day (HH:MM)')
 });
 
-export interface CreateEventInput {
+export interface CreateWeekInput {
+	releaseTime?: string | Date | null;
+}
+
+export interface AddSwimInput {
 	swimDate?: string | null;
 	swimTime?: string | null;
-	releaseTime?: string | Date | null;
 }
 
 export interface LaneInput {
@@ -153,28 +208,24 @@ export class EventService {
 	constructor(private readonly db: Database = defaultDb) {}
 
 	/**
-	 * Req 1.1–1.5: create a signup event with the default High/Intermediate/Low
-	 * lanes (10 spots each). Validates required fields and the release-time
-	 * ordering before writing anything; on any violation nothing is created.
+	 * Req 1: create a WEEK carrying only the single release time that gates every
+	 * swim in it. A share link is created atomically so the week is immediately
+	 * publicly linkable (the home page only links a swim when its week has a
+	 * share link). No swims/lanes exist yet — the admin adds swims afterward.
 	 */
-	async createEvent(input: CreateEventInput, now: Date = new Date()): Promise<CreateEventResult> {
-		const fieldErrors: FieldError[] = [];
-
-		const parsed = createEventSchema.safeParse({
-			swimDate: input.swimDate ?? undefined,
-			swimTime: input.swimTime ?? undefined,
+	async createWeek(input: CreateWeekInput): Promise<CreateWeekResult> {
+		const parsed = createWeekSchema.safeParse({
 			releaseTime: input.releaseTime ?? undefined
 		});
 
 		if (!parsed.success) {
-			for (const issue of parsed.error.issues) {
-				const field = String(issue.path[0] ?? 'form');
-				fieldErrors.push({ field, message: issue.message });
-			}
+			const fieldErrors: FieldError[] = parsed.error.issues.map((issue) => ({
+				field: String(issue.path[0] ?? 'form'),
+				message: issue.message
+			}));
 			return { ok: false, error: 'validation', fieldErrors };
 		}
 
-		const { swimDate, swimTime } = parsed.data;
 		const releaseTime =
 			parsed.data.releaseTime instanceof Date
 				? parsed.data.releaseTime
@@ -188,6 +239,62 @@ export class EventService {
 			};
 		}
 
+		const weekId = await this.db.transaction(async (tx) => {
+			const [week] = await tx
+				.insert(signupEvent)
+				.values({ releaseTime })
+				.returning({ id: signupEvent.id });
+
+			// Fresh high-entropy token (~190 bits) so no week is ever a non-clickable
+			// dead end. The manual share page stays idempotent via getOrCreateShareLink.
+			await tx.insert(shareLink).values({ eventId: week.id, token: generateToken() });
+
+			return week.id;
+		});
+
+		return { ok: true, weekId };
+	}
+
+	/**
+	 * Req 1/2: add a swim (a dated, timed session) to a week and auto-seed the
+	 * default High/Intermediate/Low lanes (10 spots each). Validates that the swim
+	 * date is not earlier than today and that the week's release time is on or
+	 * before the combined swim datetime (the rule that used to be a table CHECK).
+	 * Multiple swims may share a calendar date. On any violation nothing is created.
+	 */
+	async addSwim(
+		weekId: string,
+		input: AddSwimInput,
+		now: Date = new Date()
+	): Promise<AddSwimResult> {
+		const parsed = addSwimSchema.safeParse({
+			swimDate: input.swimDate ?? undefined,
+			swimTime: input.swimTime ?? undefined
+		});
+
+		if (!parsed.success) {
+			const fieldErrors: FieldError[] = parsed.error.issues.map((issue) => ({
+				field: String(issue.path[0] ?? 'form'),
+				message: issue.message
+			}));
+			return { ok: false, error: 'validation', fieldErrors };
+		}
+
+		const { swimDate, swimTime } = parsed.data;
+
+		// The week must exist (it holds the release time we validate against).
+		const weeks = await this.db
+			.select({ id: signupEvent.id, releaseTime: signupEvent.releaseTime })
+			.from(signupEvent)
+			.where(eq(signupEvent.id, weekId))
+			.limit(1);
+		if (weeks.length === 0) {
+			return { ok: false, error: 'not_found', message: 'Week not found' };
+		}
+		const week = weeks[0];
+
+		const fieldErrors: FieldError[] = [];
+
 		// Req 1.2: swim date must be no earlier than today.
 		if (swimDate < todayUtc(now)) {
 			fieldErrors.push({
@@ -196,12 +303,12 @@ export class EventService {
 			});
 		}
 
-		// Req 1.4: release time must be on or before the combined swim datetime.
+		// Req 1.4: the week's release time must be on or before the swim datetime.
 		const swimDatetime = combinedSwimDatetime(swimDate, swimTime);
-		if (releaseTime.getTime() > swimDatetime.getTime()) {
+		if (week.releaseTime.getTime() > swimDatetime.getTime()) {
 			fieldErrors.push({
-				field: 'releaseTime',
-				message: 'release time must be on or before the swim date and time'
+				field: 'swimTime',
+				message: 'the swim must be at or after the week’s release time'
 			});
 		}
 
@@ -209,23 +316,16 @@ export class EventService {
 			return { ok: false, error: 'validation', fieldErrors };
 		}
 
-		const eventId = await this.db.transaction(async (tx) => {
-			const [event] = await tx
-				.insert(signupEvent)
-				.values({ swimDate, swimTime, releaseTime })
-				.returning({ id: signupEvent.id });
-
-			// Every event is publicly linkable from the home page, which only makes a
-			// swim card clickable when a share link exists. Create one atomically with
-			// the event (fresh high-entropy token, ~190 bits) so no event is ever a
-			// non-clickable dead end. The manual share page stays idempotent via
-			// getOrCreateShareLink.
-			await tx.insert(shareLink).values({ eventId: event.id, token: generateToken() });
+		const swimId = await this.db.transaction(async (tx) => {
+			const [created] = await tx
+				.insert(swim)
+				.values({ eventId: weekId, swimDate, swimTime })
+				.returning({ id: swim.id });
 
 			for (const laneName of DEFAULT_LANES) {
 				const [createdLane] = await tx
 					.insert(lane)
-					.values({ eventId: event.id, name: laneName, spotCount: DEFAULT_SPOTS_PER_LANE })
+					.values({ swimId: created.id, name: laneName, spotCount: DEFAULT_SPOTS_PER_LANE })
 					.returning({ id: lane.id });
 
 				await tx.insert(spot).values(
@@ -236,25 +336,42 @@ export class EventService {
 				);
 			}
 
-			return event.id;
+			return created.id;
 		});
 
-		return { ok: true, eventId };
+		return { ok: true, swimId };
 	}
 
 	/**
-	 * Req 2.1–2.8: validate and atomically apply a lane configuration, RECONCILING
-	 * it against the persisted one by lane name so unchanged lanes keep their spots
-	 * and sign-ups (claims). On any validation violation the submission is rejected
-	 * with a field-specific error and the previous configuration is retained
-	 * unchanged. Lanes only present before are removed (cascading their claims);
-	 * lanes only present in the submission are created; kept lanes grow/shrink by
-	 * the spot delta. Shrinking a lane is rejected when a spot being removed still
-	 * holds an active claim, so no sign-up is ever silently dropped. All writes run
-	 * in one transaction.
+	 * Remove a swim from a week. The DB schema cascades, so deleting the swim row
+	 * also removes its lanes, spots, and claims. Scoped to the week so an id from
+	 * another week cannot be removed through this week's page.
+	 */
+	async removeSwim(weekId: string, swimId: string): Promise<RemoveSwimResult> {
+		const deleted = await this.db
+			.delete(swim)
+			.where(and(eq(swim.id, swimId), eq(swim.eventId, weekId)))
+			.returning({ id: swim.id });
+
+		if (deleted.length === 0) {
+			return { ok: false, error: 'not_found', message: 'Swim not found in this week' };
+		}
+		return { ok: true };
+	}
+
+	/**
+	 * Req 2.1–2.8: validate and atomically apply a lane configuration FOR A SWIM,
+	 * RECONCILING it against the persisted one by lane name so unchanged lanes keep
+	 * their spots and sign-ups (claims). On any validation violation the submission
+	 * is rejected with a field-specific error and the previous configuration is
+	 * retained unchanged. Lanes only present before are removed (cascading their
+	 * claims); lanes only present in the submission are created; kept lanes
+	 * grow/shrink by the spot delta. Shrinking a lane is rejected when a spot being
+	 * removed still holds an active claim, so no sign-up is ever silently dropped.
+	 * All writes run in one transaction.
 	 */
 	async replaceLaneConfiguration(
-		eventId: string,
+		swimId: string,
 		lanes: LaneInput[]
 	): Promise<ReplaceLaneConfigResult> {
 		const fieldErrors = validateLaneConfiguration(lanes);
@@ -262,14 +379,14 @@ export class EventService {
 			return { ok: false, error: 'validation', fieldErrors };
 		}
 
-		// The event must exist (otherwise there is no configuration to replace).
+		// The swim must exist (otherwise there is no configuration to replace).
 		const existing = await this.db
-			.select({ id: signupEvent.id })
-			.from(signupEvent)
-			.where(eq(signupEvent.id, eventId))
+			.select({ id: swim.id })
+			.from(swim)
+			.where(eq(swim.id, swimId))
 			.limit(1);
 		if (existing.length === 0) {
-			return { ok: false, error: 'not_found', message: 'Signup event not found' };
+			return { ok: false, error: 'not_found', message: 'Swim not found' };
 		}
 
 		// Reconcile the submitted configuration against the persisted one BY NAME
@@ -278,30 +395,24 @@ export class EventService {
 		// an edit that did not change them. Only genuine changes touch the database:
 		//
 		//   - a submitted name with no existing lane  -> INSERT the lane + its spots;
-		//   - an existing lane absent from the submit  -> DELETE it (cascades claims),
-		//     i.e. the admin explicitly removed that lane;
+		//   - an existing lane absent from the submit  -> DELETE it (cascades claims);
 		//   - a kept lane whose spot count GREW        -> add the extra higher-position
 		//     spots only;
 		//   - a kept lane whose spot count SHRANK      -> remove only the now-excess
 		//     highest-position spots, but ONLY if none of them holds an ACTIVE claim;
 		//     if a to-be-removed spot has an active sign-up, REJECT the whole save so
 		//     no one is silently dropped.
-		//
-		// This replaces the previous delete-all/recreate, which wiped every sign-up
-		// even for unchanged lanes.
 		const now = new Date();
 		const normalizedKey = (name: string) => name.trim().toLowerCase();
 
 		const existingLanes = await this.db
 			.select({ id: lane.id, name: lane.name, spotCount: lane.spotCount })
 			.from(lane)
-			.where(eq(lane.eventId, eventId));
+			.where(eq(lane.swimId, swimId));
 		const existingByKey = new Map(existingLanes.map((l) => [normalizedKey(l.name), l]));
 
 		// Pre-flight the shrink-with-active-claims check OUTSIDE the write so a
-		// rejection leaves the persisted configuration untouched. For each kept lane
-		// that is shrinking, a removed spot is one whose position exceeds the new
-		// count; if any such spot still has an active claim we cannot drop it.
+		// rejection leaves the persisted configuration untouched.
 		const conflictErrors: FieldError[] = [];
 		for (let i = 0; i < lanes.length; i++) {
 			const submitted = lanes[i];
@@ -318,12 +429,12 @@ export class EventService {
 				conflictErrors.push({
 					field: `lanes[${i}].spotCount`,
 					message:
-						"cannot shrink this lane: a spot being removed still has a sign-up. Remove that person first."
+						'cannot shrink this lane: a spot being removed still has a sign-up. Remove that person first.'
 				});
 			}
 		}
 		if (conflictErrors.length > 0) {
-			return { ok: false, error: "validation", fieldErrors: conflictErrors };
+			return { ok: false, error: 'validation', fieldErrors: conflictErrors };
 		}
 
 		const submittedKeys = new Set(lanes.map((l) => normalizedKey(l.name)));
@@ -346,7 +457,7 @@ export class EventService {
 					// New lane: insert it with a full set of spots.
 					const [createdLane] = await tx
 						.insert(lane)
-						.values({ eventId, name: trimmedName, spotCount: l.spotCount })
+						.values({ swimId, name: trimmedName, spotCount: l.spotCount })
 						.returning({ id: lane.id });
 					await tx.insert(spot).values(
 						Array.from({ length: l.spotCount }, (_, i) => ({
@@ -358,8 +469,7 @@ export class EventService {
 				}
 
 				// Kept lane: keep the row (and its surviving spots + claims). Update the
-				// stored name to the submitted casing/spot count, then add or trim spots
-				// only by the delta.
+				// stored name/spot count, then add or trim spots only by the delta.
 				if (match.name !== trimmedName || match.spotCount !== l.spotCount) {
 					await tx
 						.update(lane)
@@ -368,7 +478,6 @@ export class EventService {
 				}
 
 				if (l.spotCount > match.spotCount) {
-					// Grow: append the new higher-position spots (existing ones untouched).
 					await tx.insert(spot).values(
 						Array.from({ length: l.spotCount - match.spotCount }, (_, i) => ({
 							laneId: match.id,
@@ -376,9 +485,6 @@ export class EventService {
 						}))
 					);
 				} else if (l.spotCount < match.spotCount) {
-					// Shrink: delete only the now-excess highest-position spots (the
-					// pre-flight above guarantees none holds an active claim). Any
-					// released/expired claim on those spots cascades away.
 					await tx
 						.delete(spot)
 						.where(and(eq(spot.laneId, match.id), sql`position > ${l.spotCount}`));
@@ -390,48 +496,43 @@ export class EventService {
 	}
 
 	/**
-	 * Req 3.1, 3.2, 3.5: return the existing share-link token for an event if one
+	 * Req 3.1, 3.2, 3.5: return the existing share-link token for a WEEK if one
 	 * exists, otherwise generate a globally unique high-entropy token. Errors if
-	 * the event does not exist.
+	 * the week does not exist.
 	 */
-	async getOrCreateShareLink(eventId: string): Promise<GetOrCreateShareLinkResult> {
-		const event = await this.db
+	async getOrCreateShareLink(weekId: string): Promise<GetOrCreateShareLinkResult> {
+		const week = await this.db
 			.select({ id: signupEvent.id })
 			.from(signupEvent)
-			.where(eq(signupEvent.id, eventId))
+			.where(eq(signupEvent.id, weekId))
 			.limit(1);
-		if (event.length === 0) {
-			return { ok: false, error: 'not_found', message: 'Signup event not found' };
+		if (week.length === 0) {
+			return { ok: false, error: 'not_found', message: 'Week not found' };
 		}
 
 		const existing = await this.db
 			.select({ token: shareLink.token })
 			.from(shareLink)
-			.where(eq(shareLink.eventId, eventId))
+			.where(eq(shareLink.eventId, weekId))
 			.limit(1);
 		if (existing.length > 0) {
-			// Req 3.2: idempotent — return the existing token.
 			return { ok: true, token: existing[0].token };
 		}
 
-		// Generate a unique token, retrying on the (astronomically unlikely)
-		// event_id or token unique-violation if a concurrent request created one.
 		for (let attempt = 0; attempt < 5; attempt++) {
 			const token = generateToken();
 			try {
 				const [row] = await this.db
 					.insert(shareLink)
-					.values({ eventId, token })
+					.values({ eventId: weekId, token })
 					.returning({ token: shareLink.token });
 				return { ok: true, token: row.token };
 			} catch (err) {
 				if (isUniqueViolation(err)) {
-					// Another request may have created the link for this event, or a
-					// token collided. Re-read; if a link now exists, return it.
 					const again = await this.db
 						.select({ token: shareLink.token })
 						.from(shareLink)
-						.where(eq(shareLink.eventId, eventId))
+						.where(eq(shareLink.eventId, weekId))
 						.limit(1);
 					if (again.length > 0) return { ok: true, token: again[0].token };
 					continue; // token collision — try a fresh token
@@ -443,63 +544,124 @@ export class EventService {
 	}
 
 	/**
-	 * Req 3.3, 3.4: resolve a share-link token to its event, returning each lane
-	 * with its available-spot count, or a not-found result.
+	 * Req 3.3, 3.4: resolve a share-link token to its WEEK, returning the week plus
+	 * every swim (ordered by date then time), each swim carrying its lanes with
+	 * availability and the public occupant list. A not-found result for an unknown
+	 * token.
 	 */
 	async resolveShareLink(token: string, now: Date = new Date()): Promise<ResolveShareLinkResult> {
 		const rows = await this.db
-			.select({
-				id: signupEvent.id,
-				swimDate: signupEvent.swimDate,
-				swimTime: signupEvent.swimTime,
-				releaseTime: signupEvent.releaseTime
-			})
+			.select({ id: signupEvent.id, releaseTime: signupEvent.releaseTime })
 			.from(shareLink)
 			.innerJoin(signupEvent, eq(shareLink.eventId, signupEvent.id))
 			.where(eq(shareLink.token, token))
 			.limit(1);
 
 		if (rows.length === 0) {
-			return { ok: false, error: 'not_found', message: 'The signup event could not be found' };
+			return { ok: false, error: 'not_found', message: 'The week could not be found' };
 		}
 
-		const event = rows[0];
-		const lanes = await this.laneAvailability(event.id, now);
-		return { ok: true, event, lanes };
+		const week = rows[0];
+		const swims = await this.swimsWithOccupants(week.id, now);
+		return { ok: true, week, swims };
 	}
 
 	/**
-	 * Req 6.5: return the event with every lane and spot; each occupied spot
-	 * (one with an active claim) carries the claiming member's display identity,
-	 * and unoccupied spots are available (occupantDisplay = null).
+	 * Public attendee-list view for a whole week: each swim (ordered by date then
+	 * time) with its lanes, each lane carrying availability and the display names
+	 * of members with an active claim (confirmed, or reserved and not yet expired).
 	 */
-	async getEventForAdmin(eventId: string, now: Date = new Date()): Promise<GetEventForAdminResult> {
-		const events = await this.db
-			.select({
-				id: signupEvent.id,
-				swimDate: signupEvent.swimDate,
-				swimTime: signupEvent.swimTime,
-				releaseTime: signupEvent.releaseTime
-			})
-			.from(signupEvent)
-			.where(eq(signupEvent.id, eventId))
-			.limit(1);
-		if (events.length === 0) {
-			return { ok: false, error: 'not_found', message: 'Signup event not found' };
-		}
-		const event = events[0];
+	async swimsWithOccupants(weekId: string, now: Date = new Date()): Promise<SwimWithOccupants[]> {
+		const swims = await this.db
+			.select({ id: swim.id, swimDate: swim.swimDate, swimTime: swim.swimTime })
+			.from(swim)
+			.where(eq(swim.eventId, weekId))
+			.orderBy(asc(swim.swimDate), asc(swim.swimTime));
+		if (swims.length === 0) return [];
 
+		const result: SwimWithOccupants[] = [];
+		for (const s of swims) {
+			const lanes = await this.laneOccupants(s.id, now);
+			result.push({ swimId: s.id, swimDate: s.swimDate, swimTime: s.swimTime, lanes });
+		}
+		return result;
+	}
+
+	/**
+	 * Public attendee-list view for ONE swim: per lane, the display names of
+	 * members with an active claim. Used to show who has already signed up.
+	 */
+	async laneOccupants(swimId: string, now: Date = new Date()): Promise<LaneWithOccupants[]> {
+		const lanes = await this.laneAvailability(swimId, now);
+		if (lanes.length === 0) return [];
+
+		const laneIds = lanes.map((l) => l.laneId);
+
+		const claimRows = await this.db
+			.select({
+				laneId: spot.laneId,
+				display: claim.memberDisplay,
+				adminAdded: claim.adminAdded
+			})
+			.from(spot)
+			.innerJoin(claim, and(eq(claim.spotId, spot.id), activeClaimCondition(now)))
+			.where(inArray(spot.laneId, laneIds))
+			.orderBy(asc(claim.reservedAt));
+
+		const byLane = new Map<string, LaneOccupant[]>();
+		for (const row of claimRows) {
+			const list = byLane.get(row.laneId) ?? [];
+			list.push({ display: row.display, adminAdded: row.adminAdded ?? false });
+			byLane.set(row.laneId, list);
+		}
+
+		return lanes.map((l) => ({
+			...l,
+			occupants: byLane.get(l.laneId) ?? []
+		}));
+	}
+
+	/**
+	 * Req 6.5: return a WEEK with every swim, and for each swim every lane and spot;
+	 * each occupied spot (one with an active claim) carries the claiming member's
+	 * display identity, and unoccupied spots are available (occupantDisplay = null).
+	 */
+	async getWeekForAdmin(weekId: string, now: Date = new Date()): Promise<GetWeekForAdminResult> {
+		const weeks = await this.db
+			.select({ id: signupEvent.id, releaseTime: signupEvent.releaseTime })
+			.from(signupEvent)
+			.where(eq(signupEvent.id, weekId))
+			.limit(1);
+		if (weeks.length === 0) {
+			return { ok: false, error: 'not_found', message: 'Week not found' };
+		}
+		const week = weeks[0];
+
+		const swims = await this.db
+			.select({ id: swim.id, swimDate: swim.swimDate, swimTime: swim.swimTime })
+			.from(swim)
+			.where(eq(swim.eventId, weekId))
+			.orderBy(asc(swim.swimDate), asc(swim.swimTime));
+
+		const swimViews: AdminSwimView[] = [];
+		for (const s of swims) {
+			const lanes = await this.adminLaneViews(s.id, now);
+			swimViews.push({ swimId: s.id, swimDate: s.swimDate, swimTime: s.swimTime, lanes });
+		}
+
+		return { ok: true, week, swims: swimViews };
+	}
+
+	/** Build the admin lane/spot projection for a single swim. */
+	private async adminLaneViews(swimId: string, now: Date): Promise<AdminLaneView[]> {
 		const lanes = await this.db
 			.select({ id: lane.id, name: lane.name, spotCount: lane.spotCount })
 			.from(lane)
-			.where(eq(lane.eventId, eventId));
+			.where(eq(lane.swimId, swimId));
 
 		const laneIds = lanes.map((l) => l.id);
-		if (laneIds.length === 0) {
-			return { ok: true, event, lanes: [] };
-		}
+		if (laneIds.length === 0) return [];
 
-		// All spots for these lanes, each left-joined to its active claim (if any).
 		const spotRows = await this.db
 			.select({
 				spotId: spot.id,
@@ -526,67 +688,99 @@ export class EventService {
 			byLane.set(row.laneId, list);
 		}
 
-		const laneViews: AdminLaneView[] = lanes.map((l) => ({
+		return lanes.map((l) => ({
 			laneId: l.id,
 			name: l.name,
 			spotCount: l.spotCount,
 			spots: (byLane.get(l.id) ?? []).sort((a, b) => a.position - b.position)
 		}));
-
-		return { ok: true, event, lanes: laneViews };
 	}
 
 	/**
-	 * Delete a signup event. The DB schema cascades the delete, so removing the
-	 * signup_event row also removes its lanes, spots, claims, and share link
-	 * automatically. Returns not_found when no event matched the given id.
+	 * Delete a whole week. The DB schema cascades, so removing the signup_event
+	 * row also removes its swims, lanes, spots, claims, and share link. Returns
+	 * not_found when no week matched the given id.
 	 */
-	async deleteEvent(eventId: string): Promise<DeleteEventResult> {
+	async deleteWeek(weekId: string): Promise<DeleteWeekResult> {
 		const deleted = await this.db
 			.delete(signupEvent)
-			.where(eq(signupEvent.id, eventId))
+			.where(eq(signupEvent.id, weekId))
 			.returning({ id: signupEvent.id });
 
 		if (deleted.length === 0) {
-			return { ok: false, error: 'not_found', message: 'Signup event not found' };
+			return { ok: false, error: 'not_found', message: 'Week not found' };
 		}
 
 		return { ok: true };
 	}
 
 	/**
-	 * List all signup events for the admin index, ordered by swim date then
-	 * swim time ascending. A plain read with no expected-failure modes, so it
-	 * returns an array directly rather than a discriminated result.
+	 * List all weeks for the admin index, each with its release time, swim count,
+	 * and the date range of its swims, ordered by the earliest swim date (weeks
+	 * with no swims sort last by release time). A plain read with no expected
+	 * failure modes, so it returns an array directly.
 	 */
-	async listEvents(): Promise<EventListItem[]> {
-		return this.db
-			.select({
-				id: signupEvent.id,
-				swimDate: signupEvent.swimDate,
-				swimTime: signupEvent.swimTime,
-				releaseTime: signupEvent.releaseTime
-			})
+	async listWeeks(): Promise<WeekListItem[]> {
+		const weeks = await this.db
+			.select({ id: signupEvent.id, releaseTime: signupEvent.releaseTime })
 			.from(signupEvent)
-			.orderBy(asc(signupEvent.swimDate), asc(signupEvent.swimTime));
+			.orderBy(asc(signupEvent.releaseTime));
+
+		if (weeks.length === 0) return [];
+
+		const weekIds = weeks.map((w) => w.id);
+
+		const swimAgg = await this.db
+			.select({
+				eventId: swim.eventId,
+				count: sql<number>`count(${swim.id})::int`,
+				first: sql<string | null>`min(${swim.swimDate})`,
+				last: sql<string | null>`max(${swim.swimDate})`
+			})
+			.from(swim)
+			.where(inArray(swim.eventId, weekIds))
+			.groupBy(swim.eventId);
+
+		const aggByWeek = new Map(swimAgg.map((a) => [a.eventId, a]));
+
+		const items: WeekListItem[] = weeks.map((w) => {
+			const agg = aggByWeek.get(w.id);
+			return {
+				id: w.id,
+				releaseTime: w.releaseTime,
+				swimCount: agg ? Number(agg.count) : 0,
+				firstSwimDate: agg?.first ?? null,
+				lastSwimDate: agg?.last ?? null
+			};
+		});
+
+		// Order by earliest swim date ascending; weeks with no swims sort last.
+		items.sort((a, b) => {
+			if (a.firstSwimDate === null && b.firstSwimDate === null) {
+				return a.releaseTime.getTime() - b.releaseTime.getTime();
+			}
+			if (a.firstSwimDate === null) return 1;
+			if (b.firstSwimDate === null) return -1;
+			return a.firstSwimDate < b.firstSwimDate ? -1 : a.firstSwimDate > b.firstSwimDate ? 1 : 0;
+		});
+
+		return items;
 	}
 
 	/**
-	 * Reusable availability helper (Req 3.3, 5.3). Per lane,
+	 * Reusable availability helper (Req 3.3, 5.3) FOR ONE SWIM. Per lane,
 	 * available = spot_count − number of active claims, where a claim is active
 	 * when its status is 'confirmed', or 'reserved' with expires_at > now().
-	 * Task 6/7's ClaimService reuses/replaces this lazy-expiry rule.
 	 */
-	async laneAvailability(eventId: string, now: Date = new Date()): Promise<LaneAvailability[]> {
+	async laneAvailability(swimId: string, now: Date = new Date()): Promise<LaneAvailability[]> {
 		const lanes = await this.db
 			.select({ id: lane.id, name: lane.name, spotCount: lane.spotCount })
 			.from(lane)
-			.where(eq(lane.eventId, eventId));
+			.where(eq(lane.swimId, swimId));
 		if (lanes.length === 0) return [];
 
 		const laneIds = lanes.map((l) => l.id);
 
-		// Count active claims per lane via spot -> claim.
 		const counts = await this.db
 			.select({ laneId: spot.laneId, active: sql<number>`count(${claim.id})::int` })
 			.from(spot)
@@ -615,9 +809,8 @@ export class EventService {
  * confirmed, or reserved with expires_at strictly after now().
  *
  * Exported so ClaimService shares the EXACT same free/active rule as
- * EventService — the two must agree on what counts as an active claim
- * (Req 3.3, 4.4, 5.3). A `reserved` claim whose `expires_at <= now()` is
- * treated as inactive (lazy expiry-on-read, authoritative per the design).
+ * EventService (Req 3.3, 4.4, 5.3). A `reserved` claim whose
+ * `expires_at <= now()` is treated as inactive (lazy expiry-on-read).
  */
 export function activeClaimCondition(now: Date) {
 	const nowIso = now.toISOString();

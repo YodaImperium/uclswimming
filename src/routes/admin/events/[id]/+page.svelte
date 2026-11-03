@@ -1,47 +1,79 @@
 <!--
-	Event management page (Task 13, Req 6.5; Admin Signup Management Task 9.1).
-	Shows the event details and each lane with its spots; occupied spots show the
-	claimant's display identity, unoccupied spots are marked available. Links out
-	to edit the lane config and to get/show the share link.
+	Week management page (Task 5, Req 6.5; Admin Signup Management).
+	Shows the week's release time, an "add swim" form, and a section per swim.
+	Within each swim, lanes render as columns (1 on mobile, 2+ on wide screens);
+	each lane is a drop zone listing signed-up people as draggable rows with
+	actions on the right. Dragging a row onto another lane submits ?/moveClaim.
 
-	Admin signup-management controls (progressive-enhancement forms via
-	`use:enhance`):
-	  - a release/remove control on each occupied spot -> ?/removeClaim (Req 2.1);
-	  - a per-lane "add person" form (display name + lane id) -> ?/addManualClaim,
-	    surfacing validation / lane_full / already_claimed and retaining the typed
-	    name on validation failure (Req 3.1, 3.4);
-	  - a per-claim "move to lane" control (target lane select) -> ?/moveClaim,
-	    surfacing lane_full / not_active (Req 4.1).
-	Admin-added claims are marked with the `adminAdded` flag.
-
-	Mobile-first (Req 9): lanes stack in a single column and spots render as a
-	wrapping grid so there is no horizontal scrolling; every interactive control
-	uses the shared `.control` class (>= 44x44px) or a globally sized input/select.
-	Colours/fonts come from theme tokens only (Req 10.3) — no hex/font literals.
+	All admin actions (removeClaim / addManualClaim / moveClaim / addSwim /
+	removeSwim / deleteWeek) are progressive-enhancement forms via `use:enhance`.
+	Mobile-first (Req 9); theme tokens only (Req 10.3).
 -->
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import type { ActionData, PageData } from './$types';
+	import PageHeader from '#lib/components/PageHeader.svelte';
+	import AdminActions from '#lib/components/AdminActions.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import Card from '#lib/components/Card.svelte';
+	import SectionTitle from '#lib/components/SectionTitle.svelte';
+	import EmptyState from '#lib/components/EmptyState.svelte';
+	import FormField from '#lib/components/FormField.svelte';
+	import LaneColumn from '#lib/components/LaneColumn.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
-	// Conflict message (lane_full / already_claimed / not_active) returned via a
-	// 409 fail. Narrowed off the discriminated ActionData so we can surface it.
 	const conflictMessage = $derived(
 		form && 'message' in form && typeof form.message === 'string' ? form.message : null
 	);
 
-	// Validation error for the add-person display name (400 fail), keyed by field.
-	const displayNameError = $derived(
-		form && form.error === 'validation' && form.fieldErrors ? form.fieldErrors.displayName : undefined
+	const addSwimErrors = $derived(
+		form && 'action' in form && form.action === 'addSwim' && form.fieldErrors
+			? form.fieldErrors
+			: {}
+	);
+	const addSwimValues = $derived(
+		form && 'action' in form && form.action === 'addSwim' ? form.values : undefined
 	);
 
-	// The display name to retain after a validation failure (Req 3.4).
+	const displayNameError = $derived(
+		form && form.error === 'validation' && 'fieldErrors' in form && form.fieldErrors
+			? form.fieldErrors.displayName
+			: undefined
+	);
+
 	const retainedName = $derived(
-		form && form.error === 'validation' && typeof form.displayName === 'string'
+		form && form.error === 'validation' && 'displayName' in form && typeof form.displayName === 'string'
 			? form.displayName
 			: ''
 	);
+
+	// --- Drag & drop move between lanes ------------------------------------
+	//
+	// On dragstart we stash the claimId in dataTransfer. On drop onto a lane
+	// column we fill the swim's hidden ?/moveClaim form and submit it (the
+	// action redirects, so the page reloads with the moved claim).
+
+	let moveForms: Record<string, HTMLFormElement> = {};
+
+	function handleDragStart(e: DragEvent, claimId: string) {
+		if (e.dataTransfer) {
+			e.dataTransfer.setData('text/plain', claimId);
+			e.dataTransfer.effectAllowed = 'move';
+		}
+	}
+
+	function handleDropClaim(swimId: string, claimId: string, targetLaneId: string) {
+		const moveForm = moveForms[swimId];
+		if (!moveForm) return;
+		const claimInput = moveForm.querySelector<HTMLInputElement>('input[name="claimId"]');
+		const laneInput = moveForm.querySelector<HTMLInputElement>('input[name="targetLaneId"]');
+		if (claimInput) claimInput.value = claimId;
+		if (laneInput) laneInput.value = targetLaneId;
+		moveForm.requestSubmit();
+	}
+
+	// --- Formatting --------------------------------------------------------
 
 	function formatDate(ymd: string): string {
 		const d = new Date(`${ymd}T00:00:00Z`);
@@ -69,422 +101,272 @@
 			minute: '2-digit'
 		});
 	}
+
+	/** Derive the occupant list for a lane from its spots (occupied only). */
+	function laneOccupants(lane: (typeof data.swims)[number]['lanes'][number]) {
+		return lane.spots
+			.filter((s) => s.occupantDisplay !== null && s.claimId !== null)
+			.map((s) => ({
+				claimId: s.claimId as string,
+				display: s.occupantDisplay as string,
+				adminAdded: s.adminAdded
+			}));
+	}
 </script>
 
 <svelte:head>
-	<title>Manage event — Admin</title>
+	<title>Manage week — Admin</title>
 </svelte:head>
 
-<main class="app-container">
-	<header class="admin-header">
-		<h1>{formatDate(data.event.swimDate)}</h1>
-		<p class="tagline">Swim at {formatTime(data.event.swimTime)}</p>
-		<p class="card-meta">Sign-ups release: {formatDateTime(data.event.releaseTime)}</p>
-	</header>
+<main class="page">
+	<PageHeader title="Sign-up week">
+		Sign-ups release: {formatDateTime(data.week.releaseTime)}
+	</PageHeader>
 
-	<nav class="admin-actions" aria-label="Event actions">
-		<a class="control" href={`/admin/events/${data.event.id}/lanes`}>Edit lanes</a>
-		<a class="control control-secondary" href={`/admin/events/${data.event.id}/share`}>
-			Share link
-		</a>
-		<a class="control control-ghost" href="/admin">Back to events</a>
-
-		<!-- Delete the whole event (cascades to lanes, spots, and sign-ups).
-		     Progressive-enhancement form; the enhance callback cancels the submit
-		     when the destructive-action confirmation is dismissed. -->
+	<AdminActions label="Week actions">
+		<Button variant="secondary" href="/admin/events/{data.week.id}/share">Share link</Button>
+		<Button variant="ghost" href="/admin">Back to weeks</Button>
 		<form
 			method="POST"
-			action="?/deleteEvent"
+			action="?/deleteWeek"
 			use:enhance={({ cancel }) => {
 				if (
 					!confirm(
-						'Delete this event? This removes all its lanes, spots, and sign-ups. This cannot be undone.'
+						'Delete this week? This removes all its swims, lanes, spots, and sign-ups. This cannot be undone.'
 					)
 				)
 					cancel();
 			}}
 		>
-			<button type="submit" class="control control-danger">Delete event</button>
+			<Button variant="danger" type="submit">Delete week</Button>
 		</form>
-	</nav>
+	</AdminActions>
 
 	{#if conflictMessage}
-		<p class="form-error" role="alert">{conflictMessage}</p>
+		<p class="banner-error" role="alert">{conflictMessage}</p>
 	{/if}
 
-	<section aria-labelledby="lanes-heading" class="section">
-		<h2 id="lanes-heading">Lanes</h2>
-
-		{#if data.lanes.length === 0}
-			<p class="empty-state">No lanes configured yet. Use “Edit lanes” to add some.</p>
-		{:else}
-			<ul class="lane-list" role="list">
-				{#each data.lanes as lane (lane.laneId)}
-					<li class="lane-card">
-						<div class="lane-head">
-							<h3 class="lane-name">{lane.name}</h3>
-							<span class="lane-count">{lane.spotCount} spots</span>
-						</div>
-
-						<ul class="spot-grid" role="list">
-							{#each lane.spots as spot (spot.spotId)}
-								<li
-									class="spot"
-									class:spot-occupied={spot.occupantDisplay}
-									class:spot-available={!spot.occupantDisplay}
-								>
-									<span class="spot-pos">#{spot.position}</span>
-									<span class="spot-occupant">
-										{spot.occupantDisplay ?? 'Available'}
-									</span>
-
-									{#if spot.occupantDisplay && spot.adminAdded}
-										<span class="spot-badge">Added by admin</span>
-									{/if}
-
-									{#if spot.occupantDisplay && spot.claimId}
-										<div class="spot-controls">
-											<!-- Release / remove this claim (Req 2.1). -->
-											<form method="POST" action="?/removeClaim" use:enhance>
-												<input type="hidden" name="claimId" value={spot.claimId} />
-												<button
-													type="submit"
-													class="control control-danger spot-action"
-													aria-label={`Remove ${spot.occupantDisplay} from ${lane.name}`}
-												>
-													Remove
-												</button>
-											</form>
-
-											<!-- Move this claim to another lane (Req 4.1). Only rendered
-											     when there is at least one other lane to move to. -->
-											{#if data.lanes.length > 1}
-												<form
-													method="POST"
-													action="?/moveClaim"
-													use:enhance
-													class="move-form"
-												>
-													<input type="hidden" name="claimId" value={spot.claimId} />
-													<label
-														class="visually-hidden"
-														for={`move-${spot.claimId}`}
-													>
-														Move {spot.occupantDisplay} to lane
-													</label>
-													<select
-														id={`move-${spot.claimId}`}
-														name="targetLaneId"
-														class="move-select"
-													>
-														{#each data.lanes.filter((l) => l.laneId !== lane.laneId) as target (target.laneId)}
-															<option value={target.laneId}>{target.name}</option>
-														{/each}
-													</select>
-													<button type="submit" class="control control-secondary spot-action">
-														Move
-													</button>
-												</form>
-											{/if}
-										</div>
-									{/if}
-								</li>
-							{/each}
-						</ul>
-
-						<!-- Per-lane "add person" form (Req 3.1, 3.4). -->
-						<form method="POST" action="?/addManualClaim" use:enhance class="add-form">
-							<input type="hidden" name="laneId" value={lane.laneId} />
-							<div class="add-field">
-								<label for={`add-name-${lane.laneId}`}>Add a person to {lane.name}</label>
-								<div class="add-row">
-									<input
-										id={`add-name-${lane.laneId}`}
-										type="text"
-										name="displayName"
-										maxlength="80"
-										placeholder="Display name"
-										value={retainedName}
-										aria-invalid={displayNameError ? 'true' : undefined}
-										aria-describedby={displayNameError
-											? `add-name-error-${lane.laneId}`
-											: undefined}
-									/>
-									<button type="submit" class="control spot-action">Add</button>
-								</div>
-								{#if displayNameError}
-									<p id={`add-name-error-${lane.laneId}`} class="field-error">
-										{displayNameError}
-									</p>
-								{/if}
-							</div>
-						</form>
-					</li>
-				{/each}
-			</ul>
-		{/if}
+	<!-- Add a swim to the week. -->
+	<section aria-labelledby="add-swim-heading" class="section">
+		<SectionTitle id="add-swim-heading">Add a swim</SectionTitle>
+		<Card>
+			<form method="POST" action="?/addSwim" use:enhance class="add-swim-form">
+				<div class="field-row">
+					<FormField id="add-swim-date" label="Date" error={addSwimErrors.swimDate}>
+						<input
+							id="add-swim-date"
+							name="swimDate"
+							type="date"
+							required
+							value={addSwimValues?.swimDate ?? ''}
+							aria-invalid={addSwimErrors.swimDate ? 'true' : undefined}
+						/>
+					</FormField>
+					<FormField id="add-swim-time" label="Time" error={addSwimErrors.swimTime}>
+						<input
+							id="add-swim-time"
+							name="swimTime"
+							type="time"
+							required
+							value={addSwimValues?.swimTime ?? ''}
+							aria-invalid={addSwimErrors.swimTime ? 'true' : undefined}
+						/>
+					</FormField>
+				</div>
+				<Button type="submit">Add swim</Button>
+			</form>
+		</Card>
 	</section>
+
+	{#if data.swims.length === 0}
+		<EmptyState message="No swims yet. Add one above to open it for sign-ups." />
+	{:else}
+		{#each data.swims as swim (swim.swimId)}
+			<section
+				class="swim"
+				aria-label="{formatDate(swim.swimDate)} at {formatTime(swim.swimTime)}"
+			>
+				<div class="swim-head">
+					<h2 class="swim-title">
+						{formatDate(swim.swimDate)}
+						<span class="swim-time">· {formatTime(swim.swimTime)}</span>
+					</h2>
+					<div class="swim-actions">
+						<Button
+							variant="secondary"
+							href="/admin/events/{data.week.id}/swims/{swim.swimId}/lanes"
+						>
+							Edit lanes
+						</Button>
+						<form
+							method="POST"
+							action="?/removeSwim"
+							use:enhance={({ cancel }) => {
+								if (
+									!confirm(
+										'Remove this swim? This removes its lanes, spots, and sign-ups. This cannot be undone.'
+									)
+								)
+									cancel();
+							}}
+						>
+							<input type="hidden" name="swimId" value={swim.swimId} />
+							<Button variant="danger" type="submit">Remove swim</Button>
+						</form>
+					</div>
+				</div>
+
+				<!-- Hidden move form: drag-and-drop between lanes fills and submits this. -->
+				<form
+					method="POST"
+					action="?/moveClaim"
+					use:enhance
+					class="hidden-move-form"
+					bind:this={moveForms[swim.swimId]}
+				>
+					<input type="hidden" name="swimId" value={swim.swimId} />
+					<input type="hidden" name="claimId" value="" />
+					<input type="hidden" name="targetLaneId" value="" />
+				</form>
+
+				{#if swim.lanes.length === 0}
+					<EmptyState message="No lanes configured. Use Edit lanes to add some." />
+				{:else}
+					<div class="lane-grid">
+						{#each swim.lanes as lane (lane.laneId)}
+							{@const occs = laneOccupants(lane)}
+							<LaneColumn
+								{lane}
+								swimId={swim.swimId}
+								availableCount={lane.spotCount - occs.length}
+								occupants={occs}
+								retainedName={retainedName}
+								displayNameError={displayNameError}
+								onDragStart={handleDragStart}
+								onDropClaim={(claimId, targetLaneId) =>
+									handleDropClaim(swim.swimId, claimId, targetLaneId)}
+							/>
+						{/each}
+					</div>
+				{/if}
+			</section>
+		{/each}
+	{/if}
 </main>
 
 <style>
-	.admin-header {
-		padding-block: 0.5rem 0.25rem;
-	}
-
-	.admin-header h1 {
-		margin: 0;
-		font-size: 1.75rem;
-		line-height: 1.15;
-		color: var(--color-accent-alt);
-	}
-
-	.tagline {
-		margin: 0.25rem 0 0;
-		color: var(--color-text);
-		opacity: 0.8;
-	}
-
-	.card-meta {
-		margin: 0.25rem 0 0;
-		font-size: 0.9rem;
-		color: var(--color-text);
-		opacity: 0.8;
-	}
-
-	.admin-actions {
+	.page {
+		width: 100%;
+		max-width: 56rem;
+		margin-inline: auto;
+		padding: 1.5rem 1rem 3rem;
 		display: flex;
-		flex-wrap: wrap;
-		gap: 0.75rem;
+		flex-direction: column;
+		gap: 1.5rem;
 	}
 
-	.control-secondary {
-		background-color: var(--color-accent-alt);
-	}
-
-	.control-ghost {
-		background-color: var(--color-background);
-		color: var(--color-accent-alt);
-		border: 1px solid var(--color-accent-alt);
-	}
-
-	.control-danger {
-		background-color: var(--color-danger);
+	.banner-error {
+		margin: 0;
+		padding: 0.75rem 1rem;
+		background-color: var(--color-surface);
+		border: 1px solid var(--color-header-border);
+		border-left: 4px solid var(--color-danger);
+		border-radius: 0.5rem;
+		color: var(--color-danger);
+		font-weight: 600;
+		font-size: 0.9375rem;
 	}
 
 	.section {
 		display: flex;
 		flex-direction: column;
-		gap: 0.75rem;
+		gap: 0.875rem;
 	}
 
-	.section h2 {
-		margin: 0;
-		font-size: 1.25rem;
-		color: var(--color-accent-alt);
-		border-bottom: 2px solid var(--color-accent);
-		padding-bottom: 0.25rem;
-	}
-
-	.lane-list {
-		list-style: none;
-		margin: 0;
-		padding: 0;
+	.add-swim-form {
 		display: flex;
 		flex-direction: column;
 		gap: 1rem;
 	}
 
-	.lane-card {
-		background-color: var(--color-surface);
-		border-left: 4px solid var(--color-accent);
-		border-radius: 0.5rem;
-		padding: 1rem;
-		display: flex;
-		flex-direction: column;
-		gap: 0.75rem;
-		box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
-	}
-
-	.lane-head {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: 0.5rem;
-		flex-wrap: wrap;
-	}
-
-	.lane-name {
-		margin: 0;
-		font-size: 1.1rem;
-		color: var(--color-text);
-	}
-
-	.lane-count {
-		color: var(--color-accent-alt);
-		font-size: 0.9rem;
-	}
-
-	/* Wrapping grid so spots never force horizontal scroll (Req 9.3). Occupied
-	   spots carry controls, so give them more room before wrapping. */
-	.spot-grid {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
-		gap: 0.5rem;
-	}
-
-	.spot {
-		display: flex;
-		flex-direction: column;
-		gap: 0.35rem;
-		border-radius: 0.5rem;
-		padding: 0.5rem;
-		font-size: 0.9rem;
-		min-width: 0;
-	}
-
-	.spot-pos {
-		font-weight: 600;
-		color: var(--color-accent-alt);
-	}
-
-	.spot-occupant {
-		overflow-wrap: anywhere;
-	}
-
-	.spot-badge {
-		align-self: flex-start;
-		font-size: 0.75rem;
-		font-weight: 600;
-		padding: 0.1rem 0.4rem;
-		border-radius: 0.35rem;
-		background-color: var(--color-surface);
-		color: var(--color-accent-alt);
-	}
-
-	.spot-available {
-		background-color: var(--color-background);
-		color: var(--color-text);
-		border: 1px dashed var(--color-accent-alt);
-	}
-
-	.spot-occupied {
-		background-color: var(--color-accent);
-		color: var(--color-surface);
-	}
-
-	.spot-occupied .spot-pos {
-		color: var(--color-surface);
-	}
-
-	/* Stacked, full-width controls inside an occupied spot. Each button/select
-	   keeps the shared 44px target; they wrap and never overflow the card. */
-	.spot-controls {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-		margin-top: 0.25rem;
-	}
-
-	.spot-controls form {
-		margin: 0;
-	}
-
-	.move-form {
+	.field-row {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.5rem;
+		gap: 0.875rem;
 	}
 
-	.move-select {
-		flex: 1 1 6rem;
-		min-width: 0;
-		border: 1px solid var(--color-accent-alt);
-		border-radius: 0.5rem;
-		padding-inline: 0.5rem;
-		background-color: var(--color-surface);
-		color: var(--color-text);
+	.field-row > :global(.form-field) {
+		flex: 1 1 8rem;
 	}
 
-	.spot-action {
+	input[type='date'],
+	input[type='time'] {
 		width: 100%;
-	}
-
-	.move-form .spot-action {
-		flex: 1 1 5rem;
-		width: auto;
-	}
-
-	/* Per-lane add-person form. Single column on narrow viewports; the input and
-	   button sit side by side and wrap when space is tight. */
-	.add-form {
-		border-top: 1px solid var(--color-background);
-		padding-top: 0.75rem;
-	}
-
-	.add-field {
-		display: flex;
-		flex-direction: column;
-		gap: 0.35rem;
-	}
-
-	.add-field label {
-		font-weight: 600;
-		color: var(--color-text);
-	}
-
-	.add-row {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.5rem;
-	}
-
-	.add-row input {
-		flex: 1 1 10rem;
-		min-width: 0;
-		border: 1px solid var(--color-accent-alt);
-		border-radius: 0.5rem;
+		min-height: 44px;
+		border: 1px solid var(--color-header-border);
+		border-radius: 0;
 		padding-inline: 0.75rem;
 		background-color: var(--color-surface);
 		color: var(--color-text);
+		font-family: inherit;
+		font-size: 0.9375rem;
 	}
 
-	.add-row .spot-action {
-		flex: 0 0 auto;
-		width: auto;
+	input:focus-visible {
+		outline: 2px solid var(--color-ink);
+		outline-offset: 1px;
 	}
 
-	.empty-state {
+	.swim {
+		display: flex;
+		flex-direction: column;
+		gap: 0.875rem;
+	}
+
+	.swim-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem 1rem;
+	}
+
+	.swim-title {
 		margin: 0;
-		color: var(--color-text);
-		opacity: 0.75;
-		font-style: italic;
+		font-size: 1.125rem;
+		font-weight: 700;
+		letter-spacing: -0.01em;
+		color: var(--color-ink);
 	}
 
-	.field-error {
+	.swim-time {
+		color: var(--color-nav-text);
+		font-weight: 500;
+	}
+
+	.swim-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
+
+	.swim-actions form {
 		margin: 0;
-		color: var(--color-danger);
-		font-size: 0.9rem;
 	}
 
-	.form-error {
-		margin: 0;
-		color: var(--color-danger);
-		font-weight: 600;
+	/*
+	 * Lanes stack vertically (one below another) on every screen size. The
+	 * attendee list INSIDE each lane splits into two columns on wide screens
+	 * (see LaneColumn), so a lane with many sign-ups stays compact.
+	 */
+	.lane-grid {
+		display: grid;
+		grid-template-columns: 1fr;
+		gap: 0.875rem;
+		align-items: start;
 	}
 
-	/* Accessible label hidden visually but available to assistive tech. */
-	.visually-hidden {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		padding: 0;
-		margin: -1px;
-		overflow: hidden;
-		clip: rect(0, 0, 0, 0);
-		white-space: nowrap;
-		border: 0;
+	.hidden-move-form {
+		display: none;
 	}
 </style>
