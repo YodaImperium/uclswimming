@@ -161,12 +161,12 @@
 			</Toast>
 		{:else}
 			<Toast variant="warning" title="Spot reserved!" duration={0}>
-				Authenticate within <strong>{countdown}</strong> to keep your spot.
+				Authenticate with UCL to keep your spot.
 				<div class="countdown" role="timer" aria-label="Time remaining to authenticate">
 					{countdown}
 				</div>
 				<a class="btn-primary" href="/auth/login?returnTo=/e/{data.token}">
-					Authenticate to keep my spot
+					Sign in with UCL
 				</a>
 			</Toast>
 		{/if}
@@ -282,6 +282,7 @@
 		color: var(--color-mistral-primary);
 		letter-spacing: 0.02em;
 		line-height: 1;
+		text-align: center;
 	}
 
 	.btn-primary {
