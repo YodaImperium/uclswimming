@@ -40,6 +40,11 @@
 	const taken = $derived(lane.spotCount - lane.available);
 	const isMyLane = $derived(signedUpLaneId !== null && signedUpLaneId === lane.laneId);
 	const signedUpElsewhere = $derived(signedUpLaneId !== null && !isMyLane);
+
+	/** Avatars shown in the overlapping stack; overflow becomes a "+N" bubble. */
+	const AVATAR_STACK_MAX = 5;
+
+	let allDialog: HTMLDialogElement | undefined = $state();
 </script>
 
 <article class="lane-card {full ? 'lane-full' : ''}">
@@ -53,17 +58,48 @@
 	</header>
 
 	{#if lane.occupants.length > 0}
-		<ul class="attendee-list" role="list" aria-label="Signed up for {lane.name}">
-			{#each lane.occupants as occupant, i (i)}
-				<li class="attendee">
-					<Avatar name={occupant.display} size={28} />
-					<span class="attendee-name">{occupant.display}</span>
-					{#if occupant.adminAdded}
-						<span class="attendee-badge">admin</span>
-					{/if}
-				</li>
-			{/each}
-		</ul>
+		{@const stackAvatars = lane.occupants.slice(0, AVATAR_STACK_MAX)}
+		{@const overflowCount = lane.occupants.length - stackAvatars.length}
+		{@const firstNames = lane.occupants.slice(0, 2).map((o) => o.display)}
+		<!-- Overlapping avatar stack; clicking the names line opens the full list. -->
+		<button type="button" class="avatar-stack" onclick={() => allDialog?.showModal()}>
+    		{#each stackAvatars as occupant, i (i)}
+    			<span class="stack-avatar" title={occupant.display}>
+    				<Avatar name={occupant.display} size={28} />
+    			</span>
+    		{/each}
+    		{#if overflowCount > 0}
+    			<span class="stack-avatar stack-more" title="{overflowCount} more">+{overflowCount}</span>
+    		{/if}
+		</button>
+
+		<!-- Pop-up listing everyone signed up for this lane. -->
+		<dialog
+			class="all-dialog"
+			bind:this={allDialog}
+			onclick={(e) => {
+				if (e.target === allDialog) allDialog.close();
+			}}
+			aria-label="Everyone signed up for {lane.name}"
+		>
+			<header class="all-dialog-head">
+				<h4 class="all-dialog-title">{lane.name} — {lane.occupants.length} signed up</h4>
+				<button type="button" class="all-dialog-close" onclick={() => allDialog?.close()} aria-label="Close">
+					×
+				</button>
+			</header>
+			<ul class="attendee-list" role="list">
+				{#each lane.occupants as occupant, i (i)}
+					<li class="attendee">
+						<Avatar name={occupant.display} size={28} />
+						<span class="attendee-name">{occupant.display}</span>
+						{#if occupant.adminAdded}
+							<span class="attendee-badge">admin</span>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		</dialog>
 	{:else}
 		<p class="attendee-empty">No one signed up yet — be the first.</p>
 	{/if}
@@ -212,6 +248,82 @@
 		font-size: 0.8125rem;
 		color: var(--color-nav-text);
 		font-style: italic;
+	}
+
+	/* Overlapping avatar stack (Luma-style). */
+	.avatar-stack {
+		display: flex;
+		align-items: center;
+	}
+
+	.stack-avatar {
+		display: inline-flex;
+		border-radius: 50%;
+		border: 2px solid var(--color-surface);
+		margin-left: -0.7rem;
+	}
+
+	.stack-avatar:first-child {
+		margin-left: 0;
+	}
+
+	.stack-more {
+		width: 28px;
+		height: 28px;
+		align-items: center;
+		justify-content: center;
+		background-color: var(--color-header-border);
+		color: var(--color-nav-text);
+		font-size: 0.6875rem;
+		font-weight: 700;
+	}
+
+	/* Pop-up dialog listing everyone. Native <dialog>, sharp corners. */
+	.all-dialog {
+		border: 1px solid var(--color-header-border);
+		border-radius: 0;
+		padding: 1.25rem;
+		width: min(92vw, 24rem);
+		max-height: 70vh;
+		overflow-y: auto;
+		background-color: var(--color-surface);
+		color: var(--color-text);
+		box-shadow: 0 12px 32px rgb(0 0 0 / 0.24);
+	}
+
+	.all-dialog::backdrop {
+		background-color: rgb(0 0 0 / 0.4);
+	}
+
+	.all-dialog-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		margin-bottom: 0.75rem;
+	}
+
+	.all-dialog-title {
+		margin: 0;
+		font-size: 1rem;
+		font-weight: 700;
+		letter-spacing: -0.01em;
+		color: var(--color-ink);
+	}
+
+	.all-dialog-close {
+		border: none;
+		background: none;
+		font-size: 1.25rem;
+		line-height: 1;
+		cursor: pointer;
+		color: var(--color-nav-text);
+		min-height: 44px;
+		min-width: 44px;
+	}
+
+	.all-dialog-close:hover {
+		color: var(--color-ink);
 	}
 
 	.claim-form {
