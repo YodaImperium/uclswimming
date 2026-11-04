@@ -326,6 +326,50 @@ export class ClaimService {
 	}
 
 	/**
+	 * Look up a still-valid provisional reservation by claim id: the claim must
+	 * be `reserved` and unexpired (`expires_at > now`), and the result carries the
+	 * swim + lane it occupies. Returns null when the claim does not exist, is no
+	 * longer reserved, or has expired.
+	 *
+	 * Used as the server-side idempotency backstop for the no-session fast-claim
+	 * path: the action stores the new reservation's id in the short-lived
+	 * `pending_claim` cookie, so a repeated submit of the SAME form (double click,
+	 * refresh, retry) can return the existing reservation instead of inserting a
+	 * duplicate "Pending member" row per click.
+	 */
+	async activeReservation(
+		claimId: string,
+		now: Date = new Date()
+	): Promise<{ claimId: string; swimId: string; laneId: string; expiresAt: Date } | null> {
+		const nowIso = now.toISOString();
+		const rows = await this.db
+			.select({
+				claimId: claim.id,
+				swimId: claim.swimId,
+				laneId: spot.laneId,
+				expiresAt: claim.expiresAt
+			})
+			.from(claim)
+			.innerJoin(spot, eq(spot.id, claim.spotId))
+			.where(
+				and(
+					eq(claim.id, claimId),
+					eq(claim.status, 'reserved'),
+					sql`${claim.expiresAt} is not null and ${claim.expiresAt} > ${nowIso}::timestamptz`
+				)
+			)
+			.limit(1);
+		const row = rows[0];
+		if (!row || !row.expiresAt) return null;
+		return {
+			claimId: row.claimId,
+			swimId: row.swimId,
+			laneId: row.laneId,
+			expiresAt: row.expiresAt
+		};
+	}
+
+	/**
 	 * Req 4.6, 6.1 — confirm a reserved claim WITHIN the grace window only.
 	 *
 	 * Converts `reserved` -> `confirmed` only if the claim is still `reserved` and

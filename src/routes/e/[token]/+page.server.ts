@@ -40,8 +40,31 @@ import {
 	GRACE_PERIOD_MS
 } from '../../../lib/server/services/claim-service';
 import { getSession } from '../../../lib/server/auth';
-import { PENDING_CLAIM_COOKIE } from './pending-claim';
+import { PENDING_CLAIM_COOKIE, type PendingClaimCookie } from './pending-claim';
 import type { Actions, PageServerLoad } from './$types';
+
+/** UUID shape guard so a malformed posted id fails as a 400, not a 500 uuid cast. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Parse the pending_claim cookie defensively; null when absent or malformed. */
+function readPendingClaim(raw: string | undefined): PendingClaimCookie | null {
+	if (!raw) return null;
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (
+			typeof parsed === 'object' &&
+			parsed !== null &&
+			typeof (parsed as PendingClaimCookie).claimId === 'string' &&
+			UUID_RE.test((parsed as PendingClaimCookie).claimId) &&
+			typeof (parsed as PendingClaimCookie).expiresAt === 'string'
+		) {
+			return parsed as PendingClaimCookie;
+		}
+		return null;
+	} catch {
+		return null;
+	}
+}
 
 /** Serializable shape of the resolved share-link view handed to the page. */
 interface ClaimPageData {
@@ -102,32 +125,28 @@ export const actions: Actions = {
 	 */
 	claim: async ({ request, params, cookies }) => {
 		const form = await request.formData();
-		const laneId = form.get('laneId');
-		const swimId = form.get('swimId');
+		const laneIdRaw = form.get('laneId');
+		const swimIdRaw = form.get('swimId');
+		const laneId = typeof laneIdRaw === 'string' ? laneIdRaw.trim() : '';
+		const swimId = typeof swimIdRaw === 'string' ? swimIdRaw.trim() : '';
 
-		if (typeof laneId !== 'string' || laneId.trim().length === 0) {
+		if (!UUID_RE.test(laneId)) {
 			return fail(400, { error: 'invalid', message: 'Please choose a lane.' });
 		}
-		if (typeof swimId !== 'string' || swimId.trim().length === 0) {
+		if (!UUID_RE.test(swimId)) {
 			return fail(400, { error: 'invalid', message: 'Please choose a swim.' });
 		}
 
-		// Re-resolve the token so the week/swim are never trusted from the client,
-		// and verify the posted swim actually belongs to this week.
-		const resolved = await new EventService().resolveShareLink(params.token);
-		if (!resolved.ok) {
-			return fail(404, {
-				error: 'not_found',
-				message: 'This sign-up link could not be found.'
-			});
-		}
-		const swim = resolved.swims.find((s) => s.swimId === swimId);
-		if (!swim) {
+		// Verify the posted swim belongs to this token's week with ONE cheap
+		// query — the week/swim are never trusted from the client. (A full
+		// resolveShareLink here cost 1 + 3-per-swim queries on every click.)
+		const check = await new EventService().checkShareLinkSwim(params.token, swimId);
+		if (!check.ok) {
 			return fail(404, {
 				error: 'not_found',
 				laneId,
 				swimId,
-				message: 'This swim could not be found.'
+				message: check.message
 			});
 		}
 
@@ -176,6 +195,25 @@ export const actions: Actions = {
 		// claim time (Req 6.1); the real identity is bound by confirmClaim once the
 		// user authenticates (/auth/callback), with the one-per-swim rule enforced
 		// at confirm time.
+		//
+		// Idempotency backstop: if this browser already holds a still-valid pending
+		// reservation for THIS swim+lane (carried in the pending_claim cookie),
+		// return it instead of inserting another "Pending member" row — a
+		// double-clicked or retried submit of the same form costs nothing.
+		const pendingCookie = readPendingClaim(cookies.get(PENDING_CLAIM_COOKIE));
+		if (pendingCookie) {
+			const existing = await claims.activeReservation(pendingCookie.claimId);
+			if (existing && existing.swimId === swimId && existing.laneId === laneId) {
+				return {
+					claimed: true,
+					claimId: existing.claimId,
+					laneId,
+					swimId,
+					expiresAt: existing.expiresAt.toISOString()
+				};
+			}
+		}
+
 		const identity = {
 			memberId: randomUUID(),
 			memberDisplay: 'Pending member'
@@ -222,18 +260,17 @@ export const actions: Actions = {
 		}
 
 		const form = await request.formData();
-		const swimId = form.get('swimId');
-		if (typeof swimId !== 'string' || swimId.trim().length === 0) {
+		const swimIdRaw = form.get('swimId');
+		const swimId = typeof swimIdRaw === 'string' ? swimIdRaw.trim() : '';
+		if (!UUID_RE.test(swimId)) {
 			return fail(400, { error: 'invalid', message: 'Please choose a swim.' });
 		}
 
-		// Confirm the swim belongs to this share token before releasing.
-		const resolved = await new EventService().resolveShareLink(params.token);
-		if (!resolved.ok) {
-			return fail(404, { error: 'not_found', message: 'This sign-up link could not be found.' });
-		}
-		if (!resolved.swims.some((s) => s.swimId === swimId)) {
-			return fail(404, { error: 'not_found', swimId, message: 'This swim could not be found.' });
+		// Confirm the swim belongs to this share token before releasing — one
+		// cheap query instead of resolving the whole week.
+		const check = await new EventService().checkShareLinkSwim(params.token, swimId);
+		if (!check.ok) {
+			return fail(404, { error: 'not_found', swimId, message: check.message });
 		}
 
 		const result = await new ClaimService().releaseOwnClaim(swimId, session.id);

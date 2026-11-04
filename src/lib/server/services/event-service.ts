@@ -91,6 +91,15 @@ export type ResolveShareLinkResult =
 	  }
 	| { ok: false; error: 'not_found'; message: string };
 
+/**
+ * Result of the cheap share-link/swim membership check used by form actions:
+ * one query on the happy path, a second only to tell a bad link from a bad swim.
+ */
+export type ShareLinkSwimCheckResult =
+	| { ok: true }
+	| { ok: false; error: 'link_not_found'; message: string }
+	| { ok: false; error: 'swim_not_found'; message: string };
+
 export interface AdminSpotView {
 	spotId: string;
 	position: number;
@@ -567,9 +576,47 @@ export class EventService {
 	}
 
 	/**
+	 * Cheap membership check for form actions: does `swimId` belong to the week
+	 * that `token` resolves to? ONE joined query on the happy path (the actions
+	 * only need to validate the posted swim, not the whole week view, so they use
+	 * this instead of the full `resolveShareLink`); a second query runs only on
+	 * the failure path to distinguish an unknown link from an unknown swim.
+	 */
+	async checkShareLinkSwim(token: string, swimId: string): Promise<ShareLinkSwimCheckResult> {
+		const rows = await this.db
+			.select({ id: swim.id })
+			.from(shareLink)
+			.innerJoin(signupEvent, eq(shareLink.eventId, signupEvent.id))
+			.innerJoin(swim, eq(swim.eventId, signupEvent.id))
+			.where(and(eq(shareLink.token, token), eq(swim.id, swimId)))
+			.limit(1);
+		if (rows.length > 0) return { ok: true };
+
+		const link = await this.db
+			.select({ id: shareLink.id })
+			.from(shareLink)
+			.where(eq(shareLink.token, token))
+			.limit(1);
+		if (link.length === 0) {
+			return {
+				ok: false,
+				error: 'link_not_found',
+				message: 'This sign-up link could not be found.'
+			};
+		}
+		return { ok: false, error: 'swim_not_found', message: 'This swim could not be found.' };
+	}
+
+	/**
 	 * Public attendee-list view for a whole week: each swim (ordered by date then
 	 * time) with its lanes, each lane carrying availability and the display names
 	 * of members with an active claim (confirmed, or reserved and not yet expired).
+	 *
+	 * The lane/availability/occupant data for the WHOLE week is fetched in three
+	 * batched queries (lanes, active-claim counts, occupant rows) instead of three
+	 * queries PER SWIM — on a serverless host every query is a network round trip
+	 * to the database, so the old per-swim loop multiplied that cost on every page
+	 * load and every form-action revalidation.
 	 */
 	async swimsWithOccupants(weekId: string, now: Date = new Date()): Promise<SwimWithOccupants[]> {
 		const swims = await this.db
@@ -579,12 +626,63 @@ export class EventService {
 			.orderBy(asc(swim.swimDate), asc(swim.swimTime));
 		if (swims.length === 0) return [];
 
-		const result: SwimWithOccupants[] = [];
-		for (const s of swims) {
-			const lanes = await this.laneOccupants(s.id, now);
-			result.push({ swimId: s.id, swimDate: s.swimDate, swimTime: s.swimTime, lanes });
+		const swimIds = swims.map((s) => s.id);
+		const lanes = await this.db
+			.select({ id: lane.id, swimId: lane.swimId, name: lane.name, spotCount: lane.spotCount })
+			.from(lane)
+			.where(inArray(lane.swimId, swimIds));
+		if (lanes.length === 0) {
+			return swims.map((s) => ({ swimId: s.id, swimDate: s.swimDate, swimTime: s.swimTime, lanes: [] }));
 		}
-		return result;
+		const laneIds = lanes.map((l) => l.id);
+
+		const counts = await this.db
+			.select({ laneId: spot.laneId, active: sql<number>`count(${claim.id})::int` })
+			.from(spot)
+			.innerJoin(claim, and(eq(claim.spotId, spot.id), activeClaimCondition(now)))
+			.where(inArray(spot.laneId, laneIds))
+			.groupBy(spot.laneId);
+
+		const claimRows = await this.db
+			.select({
+				laneId: spot.laneId,
+				display: claim.memberDisplay,
+				adminAdded: claim.adminAdded
+			})
+			.from(spot)
+			.innerJoin(claim, and(eq(claim.spotId, spot.id), activeClaimCondition(now)))
+			.where(inArray(spot.laneId, laneIds))
+			.orderBy(asc(claim.reservedAt));
+
+		const activeByLane = new Map(counts.map((c) => [c.laneId, Number(c.active)]));
+		const occupantsByLane = new Map<string, LaneOccupant[]>();
+		for (const row of claimRows) {
+			const list = occupantsByLane.get(row.laneId) ?? [];
+			list.push({ display: row.display, adminAdded: row.adminAdded ?? false });
+			occupantsByLane.set(row.laneId, list);
+		}
+
+		const lanesBySwim = new Map<string, LaneWithOccupants[]>();
+		for (const l of lanes) {
+			const active = activeByLane.get(l.id) ?? 0;
+			const entry: LaneWithOccupants = {
+				laneId: l.id,
+				name: l.name,
+				spotCount: l.spotCount,
+				available: Math.max(0, l.spotCount - active),
+				occupants: occupantsByLane.get(l.id) ?? []
+			};
+			const list = lanesBySwim.get(l.swimId) ?? [];
+			list.push(entry);
+			lanesBySwim.set(l.swimId, list);
+		}
+
+		return swims.map((s) => ({
+			swimId: s.id,
+			swimDate: s.swimDate,
+			swimTime: s.swimTime,
+			lanes: lanesBySwim.get(s.id) ?? []
+		}));
 	}
 
 	/**

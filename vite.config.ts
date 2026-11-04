@@ -15,7 +15,12 @@ export default defineConfig({
 				runes: ({ filename }) =>
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
-			adapter: adapter({ runtime: 'nodejs22.x' })
+			// The Neon project lives in eu-west-2 (London). Pinning the Vercel
+			// functions to lhr1 keeps every DB round trip in-region; the default
+			// iad1 puts each query a transatlantic RTT away, which multiplied by
+			// the ~15-25 sequential queries per claim action was the main source
+			// of the 5-10s button latency.
+			adapter: adapter({ runtime: 'nodejs22.x', regions: ['lhr1'] })
 		})
 	],
 	test: {

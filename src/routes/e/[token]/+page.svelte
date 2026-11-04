@@ -24,6 +24,12 @@
 	const EXPIRY_MESSAGE =
 		'Your reservation expired because authentication was not completed in time.';
 
+	// True while ANY lane's claim/release action is in flight. Passed down as
+	// `disabled` so no other lane can be clicked during the (potentially slow)
+	// round trip — without this, impatient repeated clicks each inserted a
+	// duplicate pending reservation.
+	let anyPending = $state(false);
+
 	const signedIn = $derived(data.signedIn);
 	const confirmed = $derived(form && 'confirmed' in form && form.confirmed === true);
 	const claimed = $derived(form && 'claimed' in form && form.claimed === true);
@@ -205,7 +211,10 @@
 						<LaneCard
 							{lane}
 							swimId={swim.swimId}
-							disabled={Boolean(claimed || confirmed)}
+							disabled={Boolean(claimed || confirmed) || anyPending}
+							onbusy={(busy) => {
+								anyPending = busy;
+							}}
 							signedUpLaneId={myLaneId}
 							errorMessage={erroredSwimId === swim.swimId &&
 							erroredLaneId === lane.laneId &&
