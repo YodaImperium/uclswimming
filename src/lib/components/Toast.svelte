@@ -49,6 +49,10 @@
 {/if}
 
 <style>
+	/*
+	 * Standard SaaS toast: light surface, hairline border, coloured left edge,
+	 * soft shadow — fixed top-centre, slides in and fades out smoothly.
+	 */
 	.toast {
 		position: fixed;
 		top: 4.25rem;
@@ -56,15 +60,16 @@
 		transform: translateX(-50%);
 		z-index: 100;
 		width: min(92vw, 26rem);
-		border-radius: 0; /* sharp, on-brand */
+		border-radius: 0.5rem;
 		padding: 0.875rem 1.125rem 0.875rem 1.25rem;
 		display: flex;
 		flex-direction: column;
 		gap: 0.25rem;
-		background-color: var(--color-ink);
-		color: var(--color-header-cta-text);
+		background-color: var(--color-surface);
+		color: var(--color-text);
+		border: 1px solid var(--color-header-border);
 		border-left: 4px solid var(--color-nav-text);
-		box-shadow: 0 8px 24px rgb(0 0 0 / 0.28);
+		box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
 	}
 
 	.toast-success {
@@ -84,25 +89,16 @@
 		font-size: 0.9375rem;
 		font-weight: 600;
 		letter-spacing: -0.01em;
+		color: var(--color-ink);
 	}
 
 	.toast-body {
 		font-size: 0.8125rem;
-		opacity: 0.85;
+		color: var(--color-nav-text);
 	}
 
 	.toast-body :global(a),
 	.toast-body :global(button) {
 		margin-top: 0.375rem;
-	}
-
-	/* Action buttons inside the dark toast: invert to white-on-ink. */
-	.toast-body :global(.btn-primary) {
-		background-color: var(--color-header-cta-text);
-		color: var(--color-ink);
-	}
-
-	.toast-body :global(.btn-primary:hover) {
-		background-color: var(--color-mistral-cream);
 	}
 </style>

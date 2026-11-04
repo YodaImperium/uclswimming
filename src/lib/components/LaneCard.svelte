@@ -279,21 +279,53 @@
 		font-weight: 700;
 	}
 
-	/* Pop-up dialog listing everyone. Native <dialog>, sharp corners. */
+	/*
+	 * Pop-up dialog listing everyone. Native <dialog> is centered by the UA;
+	 * we pin it explicitly with margin:auto so custom padding never offsets it.
+	 * IMPORTANT: display:flex here would override the UA's `dialog:not([open])
+	 * { display:none }`, so we re-assert it — otherwise the pop-up is always
+	 * visible and cannot be closed.
+	 */
 	.all-dialog {
+		margin: auto;
 		border: 1px solid var(--color-header-border);
-		border-radius: 0;
-		padding: 1.25rem;
-		width: min(92vw, 24rem);
-		max-height: 70vh;
-		overflow-y: auto;
+		border-radius: 0.5rem;
+		padding: 0;
+		width: min(92vw, 26rem);
+		max-height: min(70vh, 32rem);
+		overflow: hidden;
+		display: flex;
+		flex-direction: column;
 		background-color: var(--color-surface);
 		color: var(--color-text);
-		box-shadow: 0 12px 32px rgb(0 0 0 / 0.24);
+		box-shadow: 0 16px 48px rgb(0 0 0 / 0.18);
+		animation: dialog-in 0.18s ease-out both;
+	}
+
+	.all-dialog:not([open]) {
+		display: none;
+	}
+
+	@keyframes dialog-in {
+		from {
+			opacity: 0;
+			transform: translateY(0.5rem) scale(0.98);
+		}
+		to {
+			opacity: 1;
+			transform: none;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.all-dialog {
+			animation: none;
+		}
 	}
 
 	.all-dialog::backdrop {
-		background-color: rgb(0 0 0 / 0.4);
+		background-color: rgb(0 0 0 / 0.45);
+		backdrop-filter: blur(3px);
 	}
 
 	.all-dialog-head {
@@ -301,13 +333,15 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.75rem;
-		margin-bottom: 0.75rem;
+		padding: 0.875rem 1.25rem;
+		background-color: var(--color-surface);
+		border-bottom: 1px solid var(--color-header-border);
 	}
 
 	.all-dialog-title {
 		margin: 0;
-		font-size: 1rem;
-		font-weight: 700;
+		font-size: 0.9375rem;
+		font-weight: 600;
 		letter-spacing: -0.01em;
 		color: var(--color-ink);
 	}
@@ -321,10 +355,26 @@
 		color: var(--color-nav-text);
 		min-height: 44px;
 		min-width: 44px;
+		margin: -0.5rem -0.5rem -0.5rem 0;
 	}
 
 	.all-dialog-close:hover {
 		color: var(--color-ink);
+	}
+
+	/* Scrollable body; names in two columns on wider screens. */
+	.all-dialog .attendee-list {
+		overflow-y: auto;
+		padding: 1rem 1.25rem 1.25rem;
+		display: grid;
+		grid-template-columns: 1fr;
+		gap: 0.625rem;
+	}
+
+	@media (min-width: 26rem) {
+		.all-dialog .attendee-list {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
 	}
 
 	.claim-form {
