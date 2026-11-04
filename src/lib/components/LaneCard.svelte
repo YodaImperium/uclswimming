@@ -118,6 +118,7 @@
 		<form
 			method="POST"
 			action="?/claim"
+			use:enhance
 			class="claim-form"
 			onsubmit={(e) => {
 				if (onsubmit) {
