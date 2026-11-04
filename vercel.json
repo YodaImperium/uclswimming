@@ -3,7 +3,7 @@
 	"crons": [
 		{
 			"path": "/api/sweep",
-			"schedule": "* * * * *"
+			"schedule": "0 3 * * *"
 		}
 	]
 }
