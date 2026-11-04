@@ -14,7 +14,8 @@
 		disabled = false,
 		errorMessage = null as string | null,
 		signedUpLaneId = null as string | null,
-		onsubmit
+		onsubmit,
+		onbusy
 	}: {
 		lane: {
 			laneId: string;
@@ -34,6 +35,13 @@
 		 */
 		signedUpLaneId?: string | null;
 		onsubmit?: (laneId: string) => void;
+		/**
+		 * Notified whenever a submit on this card starts/finishes, so the page can
+		 * disable every lane's button while one request is in flight (the action
+		 * can take seconds on a cold serverless/DB connection, and without this a
+		 * second click would fire a duplicate claim).
+		 */
+		onbusy?: (busy: boolean) => void;
 	} = $props();
 
 	const full = $derived(lane.available === 0);
@@ -45,6 +53,23 @@
 	const AVATAR_STACK_MAX = 5;
 
 	let allDialog: HTMLDialogElement | undefined = $state();
+
+	/**
+	 * True while this card's form action is in flight. The button is disabled
+	 * for that window — the default `use:enhance` leaves it clickable, which is
+	 * how one slow action turned into N duplicate reservations.
+	 */
+	let pending = $state(false);
+
+	function enhanceClaim() {
+		pending = true;
+		onbusy?.(true);
+		return async ({ update }: { update: () => Promise<void> }) => {
+			pending = false;
+			onbusy?.(false);
+			await update();
+		};
+	}
 </script>
 
 <article class="lane-card {full ? 'lane-full' : ''}">
@@ -106,19 +131,23 @@
 
 	{#if isMyLane}
 		<!-- The member's own lane: offer a cancel (release) instead of claiming. -->
-		<form method="POST" action="?/release" use:enhance class="claim-form">
+		<form method="POST" action="?/release" use:enhance={enhanceClaim} class="claim-form">
 			{#if swimId}
 				<input type="hidden" name="swimId" value={swimId} />
 			{/if}
-			<button class="claim-btn cancel-btn" type="submit">
-				Release my spot in {lane.name}
+			<button class="claim-btn cancel-btn" type="submit" disabled={pending}>
+				{#if pending}
+					Releasing…
+				{:else}
+					Release my spot in {lane.name}
+				{/if}
 			</button>
 		</form>
 	{:else}
 		<form
 			method="POST"
 			action="?/claim"
-			use:enhance
+			use:enhance={enhanceClaim}
 			class="claim-form"
 			onsubmit={(e) => {
 				if (onsubmit) {
@@ -134,9 +163,11 @@
 			<button
 				class="claim-btn"
 				type="submit"
-				disabled={full || disabled || signedUpElsewhere}
+				disabled={full || disabled || signedUpElsewhere || pending}
 			>
-				{#if full}
+				{#if pending}
+					Signing up…
+				{:else if full}
 					Lane full
 				{:else if signedUpElsewhere}
 					You're signed up
