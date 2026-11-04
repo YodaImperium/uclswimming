@@ -17,6 +17,7 @@
 <script lang="ts">
 	import type { ActionData, PageData } from './$types';
 	import LaneCard from '#lib/components/LaneCard.svelte';
+	import Toast from '#lib/components/Toast.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -77,8 +78,7 @@
 			weekday: 'long',
 			day: 'numeric',
 			month: 'long',
-			year: 'numeric',
-			timeZone: 'UTC'
+			timeZone: 'GMT'
 		});
 	}
 
@@ -124,10 +124,15 @@
 </svelte:head>
 
 <main class="page">
+	<!-- Cover image (Luma-style event hero), hardcoded for now -->
+	<div class="cover">
+		<enhanced:img src="#lib/assets/fblogo.png" alt="Swimming pool lanes at sunset" class="cover-img"/>
+	</div>
+
 	<!-- Week hero -->
 	<header class="event-hero">
 		<div class="event-info">
-			<h1 class="event-title">UCL Swimming</h1>
+			<h1 class="event-title">Fitness Squad</h1>
 			<p class="event-meta">Sign up for this week’s swims</p>
 			<p class="event-count">{totalSignedUp} of {totalSpots} spots taken this week</p>
 			{#if signedIn}
@@ -138,46 +143,42 @@
 		</div>
 	</header>
 
-	<!-- Status panels -->
+	<!-- Status toasts (fly in, auto-dismiss; the reserved one stays until acted on) -->
 	{#if alreadyClaimed && form && 'message' in form}
-		<p class="banner banner-error" role="alert">{form.message}</p>
+		<Toast variant="error" title={String(form.message)} role="alert" />
 	{/if}
 
 	{#if released}
-		<section class="banner banner-success" aria-live="polite">
-			<h2 class="banner-title">Spot cancelled</h2>
-			<p class="banner-sub">Your spot has been released and is now available again.</p>
-		</section>
+		<Toast variant="success" title="Spot cancelled">
+			Your spot has been released and is now available again.
+		</Toast>
 	{/if}
 
 	{#if confirmed}
-		<section class="banner banner-success" aria-live="polite">
-			<h2 class="banner-title">You're in!</h2>
-			<p class="banner-sub">Your spot is confirmed under your account.</p>
-		</section>
+		<Toast variant="success" title="You're in!">
+			Your spot is confirmed under your account.
+		</Toast>
 	{:else if claimed}
-		<section class="banner banner-reserved" aria-live="polite">
-			{#if expired}
-				<h2 class="banner-title banner-expired">Reservation expired</h2>
-				<p class="banner-sub banner-expired-text">{EXPIRY_MESSAGE}</p>
+		{#if expired}
+			<Toast variant="error" title="Reservation expired" role="alert" duration={0}>
+				{EXPIRY_MESSAGE}
 				<a class="btn-primary" href="/e/{data.token}">Try again</a>
-			{:else}
-				<h2 class="banner-title">Spot reserved!</h2>
-				<p class="banner-sub">
-					Authenticate within <strong>{countdown}</strong> to keep your spot.
-				</p>
+			</Toast>
+		{:else}
+			<Toast variant="warning" title="Spot reserved!" duration={0}>
+				Authenticate with UCL to keep your spot.
 				<div class="countdown" role="timer" aria-label="Time remaining to authenticate">
 					{countdown}
 				</div>
 				<a class="btn-primary" href="/auth/login?returnTo=/e/{data.token}">
-					Authenticate to keep my spot
+					Sign in with UCL
 				</a>
-			{/if}
-		</section>
+			</Toast>
+		{/if}
 	{/if}
 
 	{#if form && 'message' in form && !claimed && form.error === 'not_open'}
-		<p class="banner banner-error" role="alert">{form.message}</p>
+		<Toast variant="error" title={String(form.message)} role="alert" />
 	{/if}
 
 	<!-- The week, one row per swim (chronological) -->
@@ -193,7 +194,7 @@
 					</div>
 					<div class="swim-heading-text">
 						<h2 id={`swim-${swim.swimId}`} class="swim-title">{formatDate(swim.swimDate)}</h2>
-						<p class="swim-time">Swim at {formatTime(swim.swimTime)}</p>
+						<p class="swim-time">{formatTime(swim.swimTime)}</p>
 					</div>
 				</div>
 
@@ -230,10 +231,36 @@
 		width: 100%;
 		max-width: 64rem; /* room for a few lanes side by side on desktop */
 		margin-inline: auto;
-		padding: 1.5rem 1rem 3rem;
+		padding: 0.5rem 1rem 3rem;
 		display: flex;
 		flex-direction: column;
 		gap: 1.5rem;
+	}
+
+	/* Luma-style cover image at the top of the sign-up page. */
+	.cover {
+		width: 100%;
+		border-radius: 0.75rem;
+		overflow: hidden;
+		border: 1px solid var(--color-header-border);
+		box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+	}
+
+	.cover-img {
+		display: block;
+		width: 100%;
+		height: auto;
+		aspect-ratio: 1 / 1;
+		object-fit: cover;
+	}
+
+	/* The cover stays square at every size; on larger screens cap its width
+	 * (centered) so the square never becomes huge. */
+	@media (min-width: 42rem) {
+		.cover {
+			max-width: 26rem;
+			margin-inline: auto;
+		}
 	}
 
 	.event-hero {
@@ -278,60 +305,7 @@
 		color: var(--color-accent-alt);
 	}
 
-	/* Banners (reserved / confirmed / error) */
-	.banner {
-		border-radius: 0.75rem;
-		padding: 1.25rem;
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-		align-items: flex-start;
-	}
-
-	.banner-success {
-		background-color: var(--color-surface);
-		border: 1px solid var(--color-header-border);
-		border-left: 4px solid var(--color-accent);
-	}
-
-	.banner-reserved {
-		background-color: var(--color-surface);
-		border: 1px solid var(--color-header-border);
-		border-left: 4px solid var(--color-mistral-primary);
-	}
-
-	.banner-error {
-		background-color: var(--color-surface);
-		border: 1px solid var(--color-header-border);
-		border-left: 4px solid var(--color-danger);
-		color: var(--color-danger);
-		font-weight: 600;
-		font-size: 0.9375rem;
-		margin: 0;
-	}
-
-	.banner-title {
-		margin: 0;
-		font-size: 1.25rem;
-		font-weight: 700;
-		color: var(--color-ink);
-		letter-spacing: -0.01em;
-	}
-
-	.banner-expired {
-		color: var(--color-danger);
-	}
-
-	.banner-sub {
-		margin: 0;
-		font-size: 0.9375rem;
-		color: var(--color-nav-text);
-	}
-
-	.banner-expired-text {
-		color: var(--color-danger);
-	}
-
+	/* Countdown inside the "spot reserved" toast. */
 	.countdown {
 		font-size: 2.5rem;
 		font-weight: 700;
@@ -339,6 +313,7 @@
 		color: var(--color-mistral-primary);
 		letter-spacing: 0.02em;
 		line-height: 1;
+		text-align: center;
 	}
 
 	.btn-primary {

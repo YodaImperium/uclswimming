@@ -40,37 +40,66 @@
 	const taken = $derived(lane.spotCount - lane.available);
 	const isMyLane = $derived(signedUpLaneId !== null && signedUpLaneId === lane.laneId);
 	const signedUpElsewhere = $derived(signedUpLaneId !== null && !isMyLane);
+
+	/** Avatars shown in the overlapping stack; overflow becomes a "+N" bubble. */
+	const AVATAR_STACK_MAX = 5;
+
+	let allDialog: HTMLDialogElement | undefined = $state();
 </script>
 
-<article class="lane-card" class:lane-full={full}>
+<article class="lane-card {full ? 'lane-full' : ''}">
 	<header class="lane-head">
 		<div class="lane-title-row">
-			<h3 class="lane-name">{lane.name}</h3>
-			{#if isMyLane}
-				<span class="lane-pill your-spot">Your spot</span>
-			{:else}
-				<span class="lane-pill" class:full>
-					{full ? 'Full' : `${lane.available} left`}
-				</span>
-			{/if}
+			<h3 class="lane-name">{lane.name}{#if isMyLane}<span class="lane-pill your-spot">You</span>{/if}</h3>
+			<span class="lane-pill" class:full>
+				{full ? 'Full' : `${lane.spotCount - lane.available} / ${lane.spotCount}`}
+			</span>
 		</div>
-		<p class="lane-capacity">
-			{taken} of {lane.spotCount} signed up
-		</p>
 	</header>
 
 	{#if lane.occupants.length > 0}
-		<ul class="attendee-list" role="list" aria-label="Signed up for {lane.name}">
-			{#each lane.occupants as occupant, i (i)}
-				<li class="attendee">
-					<Avatar name={occupant.display} size={28} />
-					<span class="attendee-name">{occupant.display}</span>
-					{#if occupant.adminAdded}
-						<span class="attendee-badge">admin</span>
-					{/if}
-				</li>
-			{/each}
-		</ul>
+		{@const stackAvatars = lane.occupants.slice(0, AVATAR_STACK_MAX)}
+		{@const overflowCount = lane.occupants.length - stackAvatars.length}
+		{@const firstNames = lane.occupants.slice(0, 2).map((o) => o.display)}
+		<!-- Overlapping avatar stack; clicking the names line opens the full list. -->
+		<button type="button" class="avatar-stack" onclick={() => allDialog?.showModal()}>
+    		{#each stackAvatars as occupant, i (i)}
+    			<span class="stack-avatar" title={occupant.display}>
+    				<Avatar name={occupant.display} size={28} />
+    			</span>
+    		{/each}
+    		{#if overflowCount > 0}
+    			<span class="stack-avatar stack-more" title="{overflowCount} more">+{overflowCount}</span>
+    		{/if}
+		</button>
+
+		<!-- Pop-up listing everyone signed up for this lane. -->
+		<dialog
+			class="all-dialog"
+			bind:this={allDialog}
+			onclick={(e) => {
+				if (e.target === allDialog) allDialog.close();
+			}}
+			aria-label="Everyone signed up for {lane.name}"
+		>
+			<header class="all-dialog-head">
+				<h4 class="all-dialog-title">{lane.name} — {lane.occupants.length} signed up</h4>
+				<button type="button" class="all-dialog-close" onclick={() => allDialog?.close()} aria-label="Close">
+					×
+				</button>
+			</header>
+			<ul class="attendee-list" role="list">
+				{#each lane.occupants as occupant, i (i)}
+					<li class="attendee">
+						<Avatar name={occupant.display} size={28} />
+						<span class="attendee-name">{occupant.display}</span>
+						{#if occupant.adminAdded}
+							<span class="attendee-badge">admin</span>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		</dialog>
 	{:else}
 		<p class="attendee-empty">No one signed up yet — be the first.</p>
 	{/if}
@@ -82,13 +111,14 @@
 				<input type="hidden" name="swimId" value={swimId} />
 			{/if}
 			<button class="claim-btn cancel-btn" type="submit">
-				Cancel my spot in {lane.name}
+				Release my spot in {lane.name}
 			</button>
 		</form>
 	{:else}
 		<form
 			method="POST"
 			action="?/claim"
+			use:enhance
 			class="claim-form"
 			onsubmit={(e) => {
 				if (onsubmit) {
@@ -138,12 +168,6 @@
 		opacity: 0.75;
 	}
 
-	/* The lane the signed-in member is on: highlighted border + a small pill. */
-	.my-lane {
-		border-color: var(--color-mistral-primary);
-		box-shadow: 0 0 0 1px var(--color-mistral-primary);
-	}
-
 	.lane-head {
 		display: flex;
 		flex-direction: column;
@@ -183,12 +207,7 @@
 	.lane-pill.your-spot {
 		background-color: var(--color-mistral-primary);
 		color: var(--color-surface);
-	}
-
-	.lane-capacity {
-		margin: 0;
-		font-size: 0.8125rem;
-		color: var(--color-nav-text);
+		margin-left: 5px;
 	}
 
 	.attendee-list {
@@ -230,6 +249,132 @@
 		font-size: 0.8125rem;
 		color: var(--color-nav-text);
 		font-style: italic;
+	}
+
+	/* Overlapping avatar stack (Luma-style). */
+	.avatar-stack {
+		display: flex;
+		align-items: center;
+	}
+
+	.stack-avatar {
+		display: inline-flex;
+		border-radius: 50%;
+		border: 2px solid var(--color-surface);
+		margin-left: -0.7rem;
+	}
+
+	.stack-avatar:first-child {
+		margin-left: 0;
+	}
+
+	.stack-more {
+		width: 28px;
+		height: 28px;
+		align-items: center;
+		justify-content: center;
+		background-color: var(--color-header-border);
+		color: var(--color-nav-text);
+		font-size: 0.6875rem;
+		font-weight: 700;
+	}
+
+	/*
+	 * Pop-up dialog listing everyone. Native <dialog> is centered by the UA;
+	 * we pin it explicitly with margin:auto so custom padding never offsets it.
+	 * IMPORTANT: display:flex here would override the UA's `dialog:not([open])
+	 * { display:none }`, so we re-assert it — otherwise the pop-up is always
+	 * visible and cannot be closed.
+	 */
+	.all-dialog {
+		margin: auto;
+		border: 1px solid var(--color-header-border);
+		border-radius: 0.5rem;
+		padding: 0;
+		width: min(92vw, 26rem);
+		max-height: min(70vh, 32rem);
+		overflow: hidden;
+		display: flex;
+		flex-direction: column;
+		background-color: var(--color-surface);
+		color: var(--color-text);
+		box-shadow: 0 16px 48px rgb(0 0 0 / 0.18);
+		animation: dialog-in 0.18s ease-out both;
+	}
+
+	.all-dialog:not([open]) {
+		display: none;
+	}
+
+	@keyframes dialog-in {
+		from {
+			opacity: 0;
+			transform: translateY(0.5rem) scale(0.98);
+		}
+		to {
+			opacity: 1;
+			transform: none;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.all-dialog {
+			animation: none;
+		}
+	}
+
+	.all-dialog::backdrop {
+		background-color: rgb(0 0 0 / 0.45);
+		backdrop-filter: blur(3px);
+	}
+
+	.all-dialog-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		padding: 0.875rem 1.25rem;
+		background-color: var(--color-surface);
+		border-bottom: 1px solid var(--color-header-border);
+	}
+
+	.all-dialog-title {
+		margin: 0;
+		font-size: 0.9375rem;
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		color: var(--color-ink);
+	}
+
+	.all-dialog-close {
+		border: none;
+		background: none;
+		font-size: 1.25rem;
+		line-height: 1;
+		cursor: pointer;
+		color: var(--color-nav-text);
+		min-height: 44px;
+		min-width: 44px;
+		margin: -0.5rem -0.5rem -0.5rem 0;
+	}
+
+	.all-dialog-close:hover {
+		color: var(--color-ink);
+	}
+
+	/* Scrollable body; names in two columns on wider screens. */
+	.all-dialog .attendee-list {
+		overflow-y: auto;
+		padding: 1rem 1.25rem 1.25rem;
+		display: grid;
+		grid-template-columns: 1fr;
+		gap: 0.625rem;
+	}
+
+	@media (min-width: 26rem) {
+		.all-dialog .attendee-list {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
 	}
 
 	.claim-form {
