@@ -36,6 +36,43 @@
 	const released = $derived(form && 'released' in form && form.released === true);
 	const alreadyClaimed = $derived(form && 'error' in form && form.error === 'already_claimed');
 
+	/**
+	 * The swim a just-completed claim/confirm action applied to. While set, every
+	 * lane IN THAT SWIM is disabled (a spot is already held there) — lanes in
+	 * OTHER swims stay claimable, because one claim per swim is allowed (Req 13)
+	 * and only the claimed swim may grey out.
+	 */
+	const claimedSwimId = $derived(
+		claimed || confirmed
+			? form && 'swimId' in form && typeof form.swimId === 'string'
+				? form.swimId
+				: null
+			: null
+	);
+
+	/**
+	 * The member's own lane per swim, from the loaded session claims merged with
+	 * a just-CONFIRMED action result — so the claimed swim greys out immediately
+	 * when the action returns, without waiting for a refresh. A provisional
+	 * no-session claim (`claimed`) is deliberately NOT merged: the member is not
+	 * signed in yet, so their lane must not offer the release button.
+	 */
+	const effectiveMyClaims = $derived.by(() => {
+		const merged = [...data.myClaims];
+		if (
+			confirmed &&
+			form &&
+			'swimId' in form &&
+			'laneId' in form &&
+			typeof form.swimId === 'string' &&
+			typeof form.laneId === 'string' &&
+			!merged.some((c) => c.swimId === form.swimId)
+		) {
+			merged.push({ swimId: form.swimId, laneId: form.laneId });
+		}
+		return merged;
+	});
+
 	// The swim + lane a per-lane error applies to (so only that card shows it).
 	const erroredSwimId = $derived.by((): string | null => {
 		if (!form || claimed || confirmed || alreadyClaimed) return null;
@@ -207,11 +244,11 @@
 				<div class="lane-grid">
 					{#each swim.lanes as lane (lane.laneId)}
 						{@const myLaneId =
-							data.myClaims.find((c) => c.swimId === swim.swimId)?.laneId ?? null}
+							effectiveMyClaims.find((c) => c.swimId === swim.swimId)?.laneId ?? null}
 						<LaneCard
 							{lane}
 							swimId={swim.swimId}
-							disabled={Boolean(claimed || confirmed) || anyPending}
+							disabled={anyPending || claimedSwimId === swim.swimId}
 							onbusy={(busy) => {
 								anyPending = busy;
 							}}
