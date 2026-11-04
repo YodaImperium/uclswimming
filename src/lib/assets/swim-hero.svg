@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff8e0"/>
+      <stop offset="45%" stop-color="#ffd06a"/>
+      <stop offset="75%" stop-color="#ffa110"/>
+      <stop offset="100%" stop-color="#fa520f"/>
+    </linearGradient>
+    <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0097b2"/>
+      <stop offset="100%" stop-color="#06323d"/>
+    </linearGradient>
+    <linearGradient id="waterSoft" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4cc3d9" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#0a4a5c" stop-opacity="0.95"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Sunset sky -->
+  <rect x="0" y="0" width="1600" height="520" fill="url(#sky)"/>
+
+  <!-- Sun -->
+  <circle cx="1150" cy="360" r="130" fill="#fff8e0" opacity="0.9"/>
+  <circle cx="1150" cy="360" r="95" fill="#ffd900" opacity="0.85"/>
+
+  <!-- Water -->
+  <rect x="0" y="520" width="1600" height="380" fill="url(#water)"/>
+
+  <!-- Lane ropes: perspective lines converging toward the horizon -->
+  <g stroke="#eaf6fb" stroke-width="6" stroke-linecap="round" opacity="0.85">
+    <line x1="-100" y1="900" x2="640" y2="520" stroke-dasharray="34 26"/>
+    <line x1="300" y1="900" x2="760" y2="520" stroke-dasharray="34 26"/>
+    <line x1="700" y1="900" x2="880" y2="520" stroke-dasharray="34 26"/>
+    <line x1="1100" y1="900" x2="1000" y2="520" stroke-dasharray="34 26"/>
+    <line x1="1500" y1="900" x2="1120" y2="520" stroke-dasharray="34 26"/>
+    <line x1="1900" y1="900" x2="1240" y2="520" stroke-dasharray="34 26"/>
+  </g>
+
+  <!-- Gentle wave highlights on the water -->
+  <g fill="none" stroke="#eaf6fb" stroke-width="4" opacity="0.28" stroke-linecap="round">
+    <path d="M 0 600 Q 200 585 400 600 T 800 600 T 1200 600 T 1600 600"/>
+    <path d="M 0 690 Q 200 675 400 690 T 800 690 T 1200 690 T 1600 690"/>
+    <path d="M 0 790 Q 200 775 400 790 T 800 790 T 1200 790 T 1600 790"/>
+  </g>
+
+  <!-- Soft glow band where sky meets water -->
+  <rect x="0" y="500" width="1600" height="40" fill="url(#waterSoft)" opacity="0.55"/>
+</svg>

@@ -124,10 +124,15 @@
 </svelte:head>
 
 <main class="page">
+	<!-- Cover image (Luma-style event hero), hardcoded for now -->
+	<div class="cover">
+		<enhanced:img src="#lib/assets/fblogo.png" alt="Swimming pool lanes at sunset" class="cover-img"/>
+	</div>
+
 	<!-- Week hero -->
 	<header class="event-hero">
 		<div class="event-info">
-			<h1 class="event-title">UCL Swimming</h1>
+			<h1 class="event-title">Fitness Squad</h1>
 			<p class="event-meta">Sign up for this week’s swims</p>
 			<p class="event-count">{totalSignedUp} of {totalSpots} spots taken this week</p>
 			{#if signedIn}
@@ -226,10 +231,36 @@
 		width: 100%;
 		max-width: 64rem; /* room for a few lanes side by side on desktop */
 		margin-inline: auto;
-		padding: 1.5rem 1rem 3rem;
+		padding: 0.5rem 1rem 3rem;
 		display: flex;
 		flex-direction: column;
 		gap: 1.5rem;
+	}
+
+	/* Luma-style cover image at the top of the sign-up page. */
+	.cover {
+		width: 100%;
+		border-radius: 0.75rem;
+		overflow: hidden;
+		border: 1px solid var(--color-header-border);
+		box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+	}
+
+	.cover-img {
+		display: block;
+		width: 100%;
+		height: auto;
+		aspect-ratio: 1 / 1;
+		object-fit: cover;
+	}
+
+	/* The cover stays square at every size; on larger screens cap its width
+	 * (centered) so the square never becomes huge. */
+	@media (min-width: 42rem) {
+		.cover {
+			max-width: 26rem;
+			margin-inline: auto;
+		}
 	}
 
 	.event-hero {
