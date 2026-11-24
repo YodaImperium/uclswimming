@@ -1,6 +1,7 @@
 <script lang="ts">
 	import './layout.css';
 	import favicon from '#lib/assets/fblogo.png';
+	import logo from '#lib/assets/fblogo.png';
 	import { enhance } from '$app/forms';
 	import type { LayoutProps } from './$types';
 
@@ -16,17 +17,20 @@
 
 <!--
 	Minimal app header (Req 12.5), Luma-event-page style: a slim, mostly
-	transparent bar whose only content is a small account control on the right —
-	"Sign in" when signed out; "Admin" (for administrators) + "Sign out" when
-	signed in. No brand block, no stripe — it interferes as little as possible
-	with the page content. Colours from theme tokens (Req 10.3); controls meet
-	the 44x44px touch target (Req 9.2).
+	transparent bar with a small logo icon on the left (links home) and the
+	account control on the right — "Sign in" when signed out; "Admin" (for
+	administrators) + "Sign out" when signed in. No bar background, no stripe —
+	it interferes as little as possible with the page content. Colours from
+	theme tokens (Req 10.3); controls meet the 44x44px touch target (Req 9.2).
 
 	Sign-out is a POST form (never a GET link); `use:enhance` submits without
 	a full reload.
 -->
 <header class="app-header">
 	<div class="app-header-inner">
+		<a class="app-logo" href="/" aria-label="UCL Swimming — home">
+			<img src={logo} alt="" class="app-logo-img" width="28" height="28" />
+		</a>
 		{#if data.session}
 			<nav class="app-nav" aria-label="Account">
 				{#if data.session.role === 'administrator'}
@@ -69,8 +73,32 @@
 		padding-inline: 1rem;
 		display: flex;
 		align-items: center;
-		justify-content: flex-end;
+		justify-content: space-between;
 		gap: 0.75rem;
+	}
+
+	/* Top-left brand mark: the club logo as a small square icon linking home.
+	 * 44px touch target (Req 9.2), theme tokens only (Req 10.3). */
+	.app-logo {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-height: 44px;
+		min-width: 44px;
+	}
+
+	.app-logo-img {
+		display: block;
+		width: 1.75rem;
+		height: 1.75rem;
+		border-radius: 0.5rem;
+		border: 1px solid var(--color-header-border);
+		background-color: var(--color-surface);
+	}
+
+	.app-logo:focus-visible {
+		outline: 2px solid var(--color-ink);
+		outline-offset: 2px;
 	}
 
 	/* Right-side nav / session controls. */
