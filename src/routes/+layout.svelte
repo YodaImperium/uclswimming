@@ -1,6 +1,6 @@
 <script lang="ts">
 	import './layout.css';
-	import favicon from '#lib/assets/favicon.svg';
+	import favicon from '#lib/assets/fblogo.png';
 	import { enhance } from '$app/forms';
 	import type { LayoutProps } from './$types';
 
