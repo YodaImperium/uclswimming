@@ -492,7 +492,8 @@ export class ClaimService {
 		swimId: string,
 		laneId: string,
 		displayName: string,
-		now: Date = new Date()
+		now: Date = new Date(),
+		options: { memberId?: string } = {}
 	): Promise<AddManualClaimResult> {
 		// (0) Validate the display name first (pure, no DB). A rejected name creates
 		// nothing (Admin Req 3.3, 3.4).
@@ -502,7 +503,41 @@ export class ClaimService {
 		}
 		const trimmedDisplay = validated.displayName;
 		const nowIso = now.toISOString();
-		const memberId = generateSyntheticMemberId();
+
+		// Identity binding: when the admin picked a REAL member from the search
+		// (someone who has signed in via Entra before — their Entra sub is on an
+		// existing claim row), bind the claim to that member id so it is genuinely
+		// theirs (they can release it, it counts against their one-per-swim rule).
+		// Otherwise mint a synthetic `admin:` guest id as before.
+		let memberId: string;
+		let adminAdded: boolean;
+		const bindMemberId = options.memberId?.trim();
+		if (bindMemberId) {
+			const real = await this.db
+				.select({ memberId: claim.memberId })
+				.from(claim)
+				.where(
+					and(
+						eq(claim.memberId, bindMemberId),
+						sql`${claim.memberId} not like ${SYNTHETIC_MEMBER_PREFIX + '%'}`
+					)
+				)
+				.limit(1);
+			if (real.length === 0) {
+				return {
+					ok: false,
+					error: 'validation',
+					fieldErrors: [
+						{ field: 'memberId', message: 'Unknown member — pick someone from the search results.' }
+					]
+				};
+			}
+			memberId = bindMemberId;
+			adminAdded = false;
+		} else {
+			memberId = generateSyntheticMemberId();
+			adminAdded = true;
+		}
 
 		try {
 			return await this.db.transaction(async (tx): Promise<AddManualClaimResult> => {
@@ -568,7 +603,7 @@ export class ClaimService {
 						memberId,
 						memberDisplay: trimmedDisplay,
 						confirmedAt: now,
-						adminAdded: true
+						adminAdded
 					})
 					.returning({ id: claim.id, spotId: claim.spotId });
 
@@ -681,6 +716,42 @@ export class ClaimService {
 				)
 			);
 		return rows.map((r) => ({ swimId: r.swimId, laneId: r.laneId, claimId: r.claimId }));
+	}
+
+	/**
+	 * Admin manual-add search: distinct REAL members — anyone whose Entra identity
+	 * has ever been bound to a claim (member_id is the Entra `sub`, never the
+	 * synthetic `admin:` prefix) — whose display name matches `query`
+	 * case-insensitively, most recently active first. Drives the searchable picker
+	 * in the admin add-person form so an admin can attach the claim to the
+	 * person's actual account instead of a guest name. An empty query lists the
+	 * most recent real members.
+	 */
+	async searchMembers(
+		query: string,
+		limit: number = 10
+	): Promise<{ memberId: string; displayName: string }[]> {
+		// Escape LIKE wildcards so the query matches literally; the default escape
+		// character in PostgreSQL is the backslash.
+		const escaped = query.trim().replace(/[\\%_]/g, (m) => `\\${m}`);
+		const pattern = `%${escaped}%`;
+		const rows = await this.db.execute<{
+			memberId: string;
+			displayName: string;
+			lastActive: string;
+		}>(sql`
+			select member_id as "memberId", member_display as "displayName", last_active as "lastActive"
+			from (
+				select distinct on (member_id) member_id, member_display, reserved_at as last_active
+				from ${claim}
+				where member_id not like ${SYNTHETIC_MEMBER_PREFIX + '%'}
+				  and member_display ilike ${pattern}
+				order by member_id, reserved_at desc
+			) latest
+			order by last_active desc
+			limit ${limit}
+		`);
+		return rows.map((r) => ({ memberId: r.memberId, displayName: r.displayName }));
 	}
 
 	/**

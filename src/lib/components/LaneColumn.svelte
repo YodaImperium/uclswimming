@@ -13,6 +13,7 @@
 	let {
 		lane,
 		swimId,
+		weekId,
 		availableCount,
 		occupants,
 		retainedName = '',
@@ -22,6 +23,8 @@
 	}: {
 		lane: { laneId: string; name: string; spotCount: number };
 		swimId: string;
+		/** The week's id, used to fetch the member-search endpoint. */
+		weekId: string;
 		availableCount: number;
 		occupants: { claimId: string; display: string; adminAdded: boolean }[];
 		retainedName?: string;
@@ -31,6 +34,61 @@
 	} = $props();
 
 	let dragOver = $state(false);
+
+	// --- Member search (bind the add to a real Entra-signed-in account) -----
+
+	interface MemberHit {
+		memberId: string;
+		displayName: string;
+	}
+
+	let search = $state('');
+	// Re-fill the box with the retained name when the parent re-renders after a
+	// validation error.
+	$effect(() => {
+		search = retainedName;
+	});
+	let hits = $state<MemberHit[]>([]);
+	let showHits = $state(false);
+	let selectedMember = $state<MemberHit | null>(null);
+	let searchTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function onSearchInput() {
+		selectedMember = null;
+		const q = search.trim();
+		if (searchTimer) clearTimeout(searchTimer);
+		if (q.length === 0) {
+			hits = [];
+			showHits = false;
+			return;
+		}
+		searchTimer = setTimeout(async () => {
+			try {
+				const res = await fetch(`/admin/events/${weekId}/members?q=${encodeURIComponent(q)}`);
+				if (res.ok) {
+					const data = (await res.json()) as { members: MemberHit[] };
+					hits = data.members;
+					showHits = true;
+				}
+			} catch {
+				// Network hiccup — leave the typed guest name usable.
+			}
+		}, 200);
+	}
+
+	function pickMember(m: MemberHit) {
+		selectedMember = m;
+		search = m.displayName;
+		hits = [];
+		showHits = false;
+	}
+
+	function clearSelection() {
+		selectedMember = null;
+		search = '';
+		hits = [];
+		showHits = false;
+	}
 
 	function handleDragOver(e: DragEvent) {
 		e.preventDefault();
@@ -82,21 +140,56 @@
 		<p class="lane-full-label">Lane full</p>
 	{/if}
 
-	<form method="POST" action="?/addManualClaim" use:enhance class="add-form">
+	<form
+		method="POST"
+		action="?/addManualClaim"
+		use:enhance
+		class="add-form"
+		onsubmit={() => {
+			showHits = false;
+		}}
+	>
 		<input type="hidden" name="swimId" value={swimId} />
 		<input type="hidden" name="laneId" value={lane.laneId} />
+		{#if selectedMember}
+			<input type="hidden" name="memberId" value={selectedMember.memberId} />
+		{/if}
 		<div class="add-row">
-			<input
-				type="text"
-				name="displayName"
-				maxlength="80"
-				placeholder="Add a person…"
-				value={retainedName}
-				aria-invalid={displayNameError ? 'true' : undefined}
-				aria-label="Display name to add to {lane.name}"
-			/>
+			<div class="search-wrap">
+				<input
+					type="text"
+					name="displayName"
+					maxlength="80"
+					placeholder="Search a member… or type a guest name"
+					bind:value={search}
+					oninput={onSearchInput}
+					onfocus={() => {
+						if (hits.length > 0) showHits = true;
+					}}
+					aria-invalid={displayNameError ? 'true' : undefined}
+					aria-label="Search a member or type a display name to add to {lane.name}"
+					autocomplete="off"
+				/>
+				{#if showHits && hits.length > 0}
+					<ul class="hits" role="listbox" aria-label="Matching members">
+						{#each hits as hit (hit.memberId)}
+							<li role="option" aria-selected={selectedMember?.memberId === hit.memberId}>
+								<button type="button" class="hit" onclick={() => pickMember(hit)}>
+									{hit.displayName}
+								</button>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</div>
 			<Button type="submit">Add</Button>
 		</div>
+		{#if selectedMember}
+			<p class="picked">
+				Adding <strong>{selectedMember.displayName}</strong> to their own account.
+				<button type="button" class="linklike" onclick={clearSelection}>use a guest name instead</button>
+			</p>
+		{/if}
 		{#if displayNameError}
 			<p class="field-error" role="alert">{displayNameError}</p>
 		{/if}
@@ -197,6 +290,66 @@
 	.add-row {
 		display: flex;
 		gap: 0.5rem;
+	}
+
+	.search-wrap {
+		position: relative;
+		flex: 1 1 auto;
+		min-width: 0;
+		display: flex;
+	}
+
+	.hits {
+		position: absolute;
+		top: calc(100% + 2px);
+		left: 0;
+		right: 0;
+		z-index: 20;
+		list-style: none;
+		margin: 0;
+		padding: 0.25rem;
+		background-color: var(--color-surface);
+		border: 1px solid var(--color-header-border);
+		border-radius: 0.5rem;
+		box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+		max-height: 14rem;
+		overflow-y: auto;
+	}
+
+	.hit {
+		display: block;
+		width: 100%;
+		text-align: left;
+		border: none;
+		background: none;
+		padding: 0.5rem 0.625rem;
+		min-height: 40px;
+		border-radius: 0.375rem;
+		font-family: inherit;
+		font-size: 0.875rem;
+		color: var(--color-text);
+		cursor: pointer;
+	}
+
+	.hit:hover {
+		background-color: var(--color-header-border);
+	}
+
+	.picked {
+		margin: 0.35rem 0 0;
+		font-size: 0.8125rem;
+		color: var(--color-nav-text);
+	}
+
+	.linklike {
+		border: none;
+		background: none;
+		padding: 0;
+		margin-left: 0.375rem;
+		font: inherit;
+		color: var(--color-mistral-primary);
+		text-decoration: underline;
+		cursor: pointer;
 	}
 
 	.add-row input {

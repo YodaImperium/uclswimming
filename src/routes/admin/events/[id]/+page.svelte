@@ -268,6 +268,7 @@
 							<LaneColumn
 								{lane}
 								swimId={swim.swimId}
+								weekId={data.week.id}
 								availableCount={lane.spotCount - occs.length}
 								occupants={occs}
 								retainedName={retainedName}

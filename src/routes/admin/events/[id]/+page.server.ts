@@ -133,15 +133,20 @@ export const actions: Actions = {
 	},
 
 	// Admin Req 3 — manually add a confirmed claim to a lane. Reads `swimId`,
-	// `laneId`, and `displayName`.
+	// `laneId`, and `displayName`, plus an optional `memberId`: when the admin
+	// picked a real (previously Entra-signed-in) member in the search picker, the
+	// claim is bound to that member's account instead of a synthetic guest id.
 	addManualClaim: async ({ request, params, locals, url }) => {
 		requireAdmin(locals, url.pathname + url.search);
 		const form = await request.formData();
 		const swimId = String(form.get('swimId') ?? '');
 		const laneId = String(form.get('laneId') ?? '');
 		const displayName = String(form.get('displayName') ?? '');
+		const memberId = String(form.get('memberId') ?? '').trim();
 
-		const result = await new ClaimService().addManualClaim(swimId, laneId, displayName);
+		const result = await new ClaimService().addManualClaim(swimId, laneId, displayName, new Date(), {
+			...(memberId ? { memberId } : {})
+		});
 
 		if (!result.ok) {
 			if (result.error === 'not_found') {
@@ -151,7 +156,8 @@ export const actions: Actions = {
 				return fail(400, {
 					error: 'validation',
 					fieldErrors: toFieldErrorMap(result.fieldErrors),
-					displayName
+					displayName,
+					message: result.fieldErrors[0]?.message
 				});
 			}
 			return fail(409, { error: result.error, message: result.message });
