@@ -112,12 +112,16 @@
 
 	function formatDateTime(d: Date): string {
 		if (isNaN(d.getTime())) return '';
+		// timeZone: 'UTC' — the release instant is stored as UTC and the edit
+		// form's inputs are UTC (toISOString); rendering in the browser's local
+		// zone made London (BST) show a time 1h off from what is stored.
 		return d.toLocaleString(undefined, {
 			day: 'numeric',
 			month: 'short',
 			year: 'numeric',
 			hour: '2-digit',
-			minute: '2-digit'
+			minute: '2-digit',
+			timeZone: 'UTC'
 		});
 	}
 
@@ -204,38 +208,6 @@
 		</Card>
 	</section>
 
-	<!-- Add a swim to the week. -->
-	<section aria-labelledby="add-swim-heading" class="section">
-		<SectionTitle id="add-swim-heading">Add a swim</SectionTitle>
-		<Card>
-			<form method="POST" action="?/addSwim" use:enhance class="add-swim-form">
-				<div class="field-row">
-					<FormField id="add-swim-date" label="Date" error={addSwimErrors.swimDate}>
-						<input
-							id="add-swim-date"
-							name="swimDate"
-							type="date"
-							required
-							value={addSwimValues?.swimDate ?? ''}
-							aria-invalid={addSwimErrors.swimDate ? 'true' : undefined}
-						/>
-					</FormField>
-					<FormField id="add-swim-time" label="Time" error={addSwimErrors.swimTime}>
-						<input
-							id="add-swim-time"
-							name="swimTime"
-							type="time"
-							required
-							value={addSwimValues?.swimTime ?? ''}
-							aria-invalid={addSwimErrors.swimTime ? 'true' : undefined}
-						/>
-					</FormField>
-				</div>
-				<Button type="submit">Add swim</Button>
-			</form>
-		</Card>
-	</section>
-
 	{#if data.swims.length === 0}
 		<EmptyState message="No swims yet. Add one above to open it for sign-ups." />
 	{:else}
@@ -310,6 +282,37 @@
 			</section>
 		{/each}
 	{/if}
+	<!-- Add a swim to the week. -->
+	<section aria-labelledby="add-swim-heading" class="section">
+		<SectionTitle id="add-swim-heading">Add a swim</SectionTitle>
+		<Card>
+			<form method="POST" action="?/addSwim" use:enhance class="add-swim-form">
+				<div class="field-row">
+					<FormField id="add-swim-date" label="Date" error={addSwimErrors.swimDate}>
+						<input
+							id="add-swim-date"
+							name="swimDate"
+							type="date"
+							required
+							value={addSwimValues?.swimDate ?? ''}
+							aria-invalid={addSwimErrors.swimDate ? 'true' : undefined}
+						/>
+					</FormField>
+					<FormField id="add-swim-time" label="Time" error={addSwimErrors.swimTime}>
+						<input
+							id="add-swim-time"
+							name="swimTime"
+							type="time"
+							required
+							value={addSwimValues?.swimTime ?? ''}
+							aria-invalid={addSwimErrors.swimTime ? 'true' : undefined}
+						/>
+					</FormField>
+				</div>
+				<Button type="submit">Add swim</Button>
+			</form>
+		</Card>
+	</section>
 </main>
 
 <style>
