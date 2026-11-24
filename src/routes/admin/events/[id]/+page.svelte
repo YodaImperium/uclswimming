@@ -33,8 +33,27 @@
 			: {}
 	);
 	const addSwimValues = $derived(
-		form && 'action' in form && form.action === 'addSwim' ? form.values : undefined
+		form && 'action' in form && form.action === 'addSwim' && 'values' in form
+			? (form.values as { swimDate?: string; swimTime?: string })
+			: undefined
 	);
+
+	const releaseErrors = $derived(
+		form && 'action' in form && form.action === 'updateRelease' && form.fieldErrors
+			? form.fieldErrors
+			: {}
+	);
+	const releaseValues = $derived(
+		form && 'action' in form && form.action === 'updateRelease' && 'values' in form
+			? (form.values as { releaseDate?: string; releaseTime?: string })
+			: undefined
+	);
+	const releaseUpdated = $derived(
+		form && 'ok' in form && form.ok === true && 'action' in form && form.action === 'updateRelease'
+	);
+	/** Current release as YYYY-MM-DD / HH:MM for the date/time inputs. */
+	const releaseDateValue = $derived(data.week.releaseTime.toISOString().slice(0, 10));
+	const releaseTimeValue = $derived(data.week.releaseTime.toISOString().slice(11, 16));
 
 	const displayNameError = $derived(
 		form && form.error === 'validation' && 'fieldErrors' in form && form.fieldErrors
@@ -93,12 +112,16 @@
 
 	function formatDateTime(d: Date): string {
 		if (isNaN(d.getTime())) return '';
+		// timeZone: 'UTC' — the release instant is stored as UTC and the edit
+		// form's inputs are UTC (toISOString); rendering in the browser's local
+		// zone made London (BST) show a time 1h off from what is stored.
 		return d.toLocaleString(undefined, {
 			day: 'numeric',
 			month: 'short',
 			year: 'numeric',
 			hour: '2-digit',
-			minute: '2-digit'
+			minute: '2-digit',
+			timeZone: 'UTC'
 		});
 	}
 
@@ -146,34 +169,41 @@
 		<p class="banner-error" role="alert">{conflictMessage}</p>
 	{/if}
 
-	<!-- Add a swim to the week. -->
-	<section aria-labelledby="add-swim-heading" class="section">
-		<SectionTitle id="add-swim-heading">Add a swim</SectionTitle>
+	<!-- Edit when sign-ups open for this week. -->
+	<section aria-labelledby="release-heading" class="section">
+		<SectionTitle id="release-heading">Visibility</SectionTitle>
 		<Card>
-			<form method="POST" action="?/addSwim" use:enhance class="add-swim-form">
+			<p class="field-hint">
+				Current release: <strong>{formatDateTime(data.week.releaseTime)}</strong>. The whole
+				week becomes claimable at this moment; it must stay on or before every swim.
+			</p>
+			{#if releaseUpdated}
+				<p class="banner-ok" role="status">Release time updated.</p>
+			{/if}
+			<form method="POST" action="?/updateRelease" use:enhance class="add-swim-form">
 				<div class="field-row">
-					<FormField id="add-swim-date" label="Date" error={addSwimErrors.swimDate}>
+					<FormField id="release-date" label="Release date" error={releaseErrors.releaseTime}>
 						<input
-							id="add-swim-date"
-							name="swimDate"
+							id="release-date"
+							name="releaseDate"
 							type="date"
 							required
-							value={addSwimValues?.swimDate ?? ''}
-							aria-invalid={addSwimErrors.swimDate ? 'true' : undefined}
+							value={releaseValues?.releaseDate ?? releaseDateValue}
+							aria-invalid={releaseErrors.releaseTime ? 'true' : undefined}
 						/>
 					</FormField>
-					<FormField id="add-swim-time" label="Time" error={addSwimErrors.swimTime}>
+					<FormField id="release-time" label="Release time" error={releaseErrors.releaseTime}>
 						<input
-							id="add-swim-time"
-							name="swimTime"
+							id="release-time"
+							name="releaseTime"
 							type="time"
 							required
-							value={addSwimValues?.swimTime ?? ''}
-							aria-invalid={addSwimErrors.swimTime ? 'true' : undefined}
+							value={releaseValues?.releaseTime ?? releaseTimeValue}
+							aria-invalid={releaseErrors.releaseTime ? 'true' : undefined}
 						/>
 					</FormField>
 				</div>
-				<Button type="submit">Add swim</Button>
+				<Button type="submit">Save release time</Button>
 			</form>
 		</Card>
 	</section>
@@ -238,6 +268,7 @@
 							<LaneColumn
 								{lane}
 								swimId={swim.swimId}
+								weekId={data.week.id}
 								availableCount={lane.spotCount - occs.length}
 								occupants={occs}
 								retainedName={retainedName}
@@ -252,6 +283,37 @@
 			</section>
 		{/each}
 	{/if}
+	<!-- Add a swim to the week. -->
+	<section aria-labelledby="add-swim-heading" class="section">
+		<SectionTitle id="add-swim-heading">Add a swim</SectionTitle>
+		<Card>
+			<form method="POST" action="?/addSwim" use:enhance class="add-swim-form">
+				<div class="field-row">
+					<FormField id="add-swim-date" label="Date" error={addSwimErrors.swimDate}>
+						<input
+							id="add-swim-date"
+							name="swimDate"
+							type="date"
+							required
+							value={addSwimValues?.swimDate ?? ''}
+							aria-invalid={addSwimErrors.swimDate ? 'true' : undefined}
+						/>
+					</FormField>
+					<FormField id="add-swim-time" label="Time" error={addSwimErrors.swimTime}>
+						<input
+							id="add-swim-time"
+							name="swimTime"
+							type="time"
+							required
+							value={addSwimValues?.swimTime ?? ''}
+							aria-invalid={addSwimErrors.swimTime ? 'true' : undefined}
+						/>
+					</FormField>
+				</div>
+				<Button type="submit">Add swim</Button>
+			</form>
+		</Card>
+	</section>
 </main>
 
 <style>
@@ -275,6 +337,24 @@
 		color: var(--color-danger);
 		font-weight: 600;
 		font-size: 0.9375rem;
+	}
+
+	.banner-ok {
+		margin: 0;
+		padding: 0.75rem 1rem;
+		background-color: var(--color-surface);
+		border: 1px solid var(--color-header-border);
+		border-left: 4px solid var(--color-accent-alt);
+		border-radius: 0.5rem;
+		color: var(--color-accent-alt);
+		font-weight: 600;
+		font-size: 0.9375rem;
+	}
+
+	.field-hint {
+		margin: 0;
+		font-size: 0.875rem;
+		color: var(--color-nav-text);
 	}
 
 	.section {

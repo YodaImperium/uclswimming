@@ -128,6 +128,15 @@ export interface AdminSwimView {
 
 export type DeleteWeekResult = { ok: true } | { ok: false; error: 'not_found'; message: string };
 
+export interface UpdateWeekReleaseTimeInput {
+	releaseTime?: string | Date | null;
+}
+
+export type UpdateWeekReleaseTimeResult =
+	| { ok: true; releaseTime: Date }
+	| { ok: false; error: 'validation'; fieldErrors: FieldError[] }
+	| { ok: false; error: 'not_found'; message: string };
+
 export type GetWeekForAdminResult =
 	| {
 			ok: true;
@@ -203,6 +212,15 @@ export interface AddSwimInput {
 	swimTime?: string | null;
 }
 
+export interface CreateWeekWithSwimsInput {
+	releaseTime?: string | Date | null;
+	swims?: AddSwimInput[];
+}
+
+export type CreateWeekWithSwimsResult =
+	| { ok: true; weekId: string; swimIds: string[] }
+	| { ok: false; error: 'validation'; fieldErrors: FieldError[] };
+
 export interface LaneInput {
 	name: string;
 	spotCount: number;
@@ -262,6 +280,115 @@ export class EventService {
 		});
 
 		return { ok: true, weekId };
+	}
+
+	/**
+	 * Create a WEEK together with its swims in ONE transaction — used by the
+	 * admin "create next week from defaults" shortcut. Applies the same
+	 * validation as createWeek + addSwim (release time required; each swim a
+	 * valid calendar date/time, not earlier than today, at/after the release
+	 * time) and seeds every swim with the default High/Intermediate/Low lanes
+	 * (10 spots each). On any validation failure NOTHING is created.
+	 */
+	async createWeekWithSwims(
+		input: CreateWeekWithSwimsInput,
+		now: Date = new Date()
+	): Promise<CreateWeekWithSwimsResult> {
+		const releaseParsed = createWeekSchema.safeParse({
+			releaseTime: input.releaseTime ?? undefined
+		});
+		if (!releaseParsed.success) {
+			return {
+				ok: false,
+				error: 'validation',
+				fieldErrors: releaseParsed.error.issues.map((issue) => ({
+					field: String(issue.path[0] ?? 'form'),
+					message: issue.message
+				}))
+			};
+		}
+		const releaseTime =
+			releaseParsed.data.releaseTime instanceof Date
+				? releaseParsed.data.releaseTime
+				: new Date(releaseParsed.data.releaseTime);
+		if (isNaN(releaseTime.getTime())) {
+			return {
+				ok: false,
+				error: 'validation',
+				fieldErrors: [{ field: 'releaseTime', message: 'release time is required' }]
+			};
+		}
+
+		const fieldErrors: FieldError[] = [];
+		const swims: { swimDate: string; swimTime: string }[] = [];
+		for (const [index, raw] of (input.swims ?? []).entries()) {
+			const parsed = addSwimSchema.safeParse({
+				swimDate: raw.swimDate ?? undefined,
+				swimTime: raw.swimTime ?? undefined
+			});
+			if (!parsed.success) {
+				for (const issue of parsed.error.issues) {
+					fieldErrors.push({
+						field: String(issue.path[0] ?? 'form'),
+						message: `swim ${index + 1}: ${issue.message}`
+					});
+				}
+				continue;
+			}
+			const { swimDate, swimTime } = parsed.data;
+			if (swimDate < todayUtc(now)) {
+				fieldErrors.push({
+					field: 'swimDate',
+					message: `swim ${index + 1}: swim date must not be earlier than today`
+				});
+			}
+			if (releaseTime.getTime() > combinedSwimDatetime(swimDate, swimTime).getTime()) {
+				fieldErrors.push({
+					field: 'swimTime',
+					message: `swim ${index + 1}: the swim must be at or after the week’s release time`
+				});
+			}
+			swims.push({ swimDate, swimTime });
+		}
+		if (fieldErrors.length > 0) {
+			return { ok: false, error: 'validation', fieldErrors };
+		}
+
+		return await this.db.transaction(async (tx): Promise<CreateWeekWithSwimsResult> => {
+			const [week] = await tx
+				.insert(signupEvent)
+				.values({ releaseTime })
+				.returning({ id: signupEvent.id });
+
+			// Same atomic share-link creation as createWeek.
+			await tx.insert(shareLink).values({ eventId: week.id, token: generateToken() });
+
+			const swimIds: string[] = [];
+			for (const { swimDate, swimTime } of swims) {
+				const [created] = await tx
+					.insert(swim)
+					.values({ eventId: week.id, swimDate, swimTime })
+					.returning({ id: swim.id });
+
+				// Identical default lane seeding as addSwim.
+				for (const laneName of DEFAULT_LANES) {
+					const [createdLane] = await tx
+						.insert(lane)
+						.values({ swimId: created.id, name: laneName, spotCount: DEFAULT_SPOTS_PER_LANE })
+						.returning({ id: lane.id });
+
+					await tx.insert(spot).values(
+						Array.from({ length: DEFAULT_SPOTS_PER_LANE }, (_, i) => ({
+							laneId: createdLane.id,
+							position: i + 1
+						}))
+					);
+				}
+				swimIds.push(created.id);
+			}
+
+			return { ok: true, weekId: week.id, swimIds };
+		});
 	}
 
 	/**
@@ -810,6 +937,81 @@ export class EventService {
 		}
 
 		return { ok: true };
+	}
+
+	/**
+	 * Change a week's release time (the single moment that gates claiming for the
+	 * whole week). The new release must be a valid moment and must stay on or
+	 * before EVERY existing swim's datetime — the same Req 1.4 invariant addSwim
+	 * enforces at creation time — otherwise the update is rejected as validation
+	 * and nothing changes. A single guarded UPDATE does the write.
+	 */
+	async updateWeekReleaseTime(
+		weekId: string,
+		input: UpdateWeekReleaseTimeInput
+	): Promise<UpdateWeekReleaseTimeResult> {
+		const parsed = createWeekSchema.safeParse({
+			releaseTime: input.releaseTime ?? undefined
+		});
+		if (!parsed.success) {
+			return {
+				ok: false,
+				error: 'validation',
+				fieldErrors: parsed.error.issues.map((issue) => ({
+					field: String(issue.path[0] ?? 'form'),
+					message: issue.message
+				}))
+			};
+		}
+		const releaseTime =
+			parsed.data.releaseTime instanceof Date
+				? parsed.data.releaseTime
+				: new Date(parsed.data.releaseTime);
+		if (isNaN(releaseTime.getTime())) {
+			return {
+				ok: false,
+				error: 'validation',
+				fieldErrors: [{ field: 'releaseTime', message: 'release time is required' }]
+			};
+		}
+
+		const weeks = await this.db
+			.select({ id: signupEvent.id })
+			.from(signupEvent)
+			.where(eq(signupEvent.id, weekId))
+			.limit(1);
+		if (weeks.length === 0) {
+			return { ok: false, error: 'not_found', message: 'Week not found' };
+		}
+
+		// Req 1.4 re-checked against the existing swims: the release must be on or
+		// before every swim datetime, exactly as addSwim validates at insert time.
+		const swims = await this.db
+			.select({ swimDate: swim.swimDate, swimTime: swim.swimTime })
+			.from(swim)
+			.where(eq(swim.eventId, weekId));
+		for (const s of swims) {
+			if (releaseTime.getTime() > combinedSwimDatetime(s.swimDate, s.swimTime).getTime()) {
+				return {
+					ok: false,
+					error: 'validation',
+					fieldErrors: [
+						{
+							field: 'releaseTime',
+							message: `release time must be on or before every swim (${s.swimDate} ${s.swimTime} is earlier)`
+						}
+					]
+				};
+			}
+		}
+
+		const updated = await this.db
+			.update(signupEvent)
+			.set({ releaseTime })
+			.where(eq(signupEvent.id, weekId))
+			.returning({ releaseTime: signupEvent.releaseTime });
+
+		return { ok: true, releaseTime: updated[0].releaseTime };
 	}
 
 	/**

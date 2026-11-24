@@ -40,7 +40,7 @@
 		return hms.slice(0, 5);
 	}
 
-	/** A Date (release time) -> readable local date + time, e.g. "3 Nov 2025, 18:30". */
+	/** A Date (release time) -> readable date + time in UTC (the stored zone). */
 	function formatDateTime(d: Date): string {
 		if (isNaN(d.getTime())) return '';
 		return d.toLocaleString(undefined, {
@@ -48,7 +48,8 @@
 			month: 'short',
 			year: 'numeric',
 			hour: '2-digit',
-			minute: '2-digit'
+			minute: '2-digit',
+			timeZone: 'UTC'
 		});
 	}
 
