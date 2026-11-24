@@ -8,7 +8,28 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { requireAdmin } from '../../../../lib/server/auth';
 import { EventService, type FieldError } from '../../../../lib/server/services/event-service';
-import type { Actions } from './$types';
+import {
+	WEEK_DEFAULTS,
+	nextWeekPlan,
+	parseWeekDefaults,
+	type WeekPlan
+} from '../../../../lib/server/config/week-defaults';
+import type { Actions, PageServerLoad } from './$types';
+
+/**
+ * Preview of what "create next week (defaults)" would build right now, so the
+ * admin sees the concrete release date/time and swims before clicking. A broken
+ * defaults file surfaces as `defaultsError` instead of breaking the page.
+ */
+export const load: PageServerLoad = async ({ locals, url }) => {
+	requireAdmin(locals, url.pathname + url.search);
+	const parsed = parseWeekDefaults(WEEK_DEFAULTS);
+	if (!parsed.ok) {
+		return { defaultsError: parsed.message, plan: null };
+	}
+	const plan: WeekPlan = nextWeekPlan(parsed.config, new Date());
+	return { defaultsError: null, plan };
+};
 
 /** Collapse the service's FieldError[] into a per-field lookup for the form. */
 function toFieldErrorMap(fieldErrors: FieldError[]): Record<string, string> {
@@ -32,7 +53,9 @@ function combineReleaseDateTime(date: string, time: string): string | null {
 }
 
 export const actions: Actions = {
-	default: async ({ request, locals, url }) => {
+	// Named (not `default`): SvelteKit forbids a `default` action once any named
+	// action exists, and this page also has `createDefault`.
+	createManual: async ({ request, locals, url }) => {
 		// Req 14.4: authorize before performing the create operation.
 		requireAdmin(locals, url.pathname + url.search);
 		const form = await request.formData();
@@ -52,6 +75,37 @@ export const actions: Actions = {
 		}
 
 		// Req 1.1/1.5: created — go to the new week's management page to add swims.
+		redirect(303, `/admin/events/${result.weekId}`);
+	},
+
+	/**
+	 * One-click "next week": compute the plan from the configurable defaults file
+	 * (src/lib/server/config/week-defaults.ts) and create the week WITH its
+	 * default swims in one transaction, then go to its management page.
+	 */
+	createDefault: async ({ locals, url }) => {
+		requireAdmin(locals, url.pathname + url.search);
+
+		const parsed = parseWeekDefaults(WEEK_DEFAULTS);
+		if (!parsed.ok) {
+			return fail(400, { error: 'defaults_invalid', message: parsed.message });
+		}
+
+		const now = new Date();
+		const plan = nextWeekPlan(parsed.config, now);
+		const result = await new EventService().createWeekWithSwims(
+			{ releaseTime: plan.releaseTime, swims: plan.swims },
+			now
+		);
+
+		if (!result.ok) {
+			return fail(400, {
+				error: 'validation',
+				fieldErrors: toFieldErrorMap(result.fieldErrors),
+				message: 'The default week could not be created — check week-defaults.ts.'
+			});
+		}
+
 		redirect(303, `/admin/events/${result.weekId}`);
 	}
 };

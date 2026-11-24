@@ -8,17 +8,27 @@
 -->
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import type { ActionData } from './$types';
+	import type { ActionData, PageData } from './$types';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import AdminActions from '#lib/components/AdminActions.svelte';
 	import Button from '#lib/components/Button.svelte';
 	import Card from '#lib/components/Card.svelte';
 	import FormField from '#lib/components/FormField.svelte';
 
-	let { form }: { form: ActionData } = $props();
+	let { data, form }: { data: PageData; form: ActionData } = $props();
 
 	const fieldErrors = $derived(form?.fieldErrors ?? {});
 	const values = $derived(form?.values);
+	const plan = $derived(data.plan);
+	const defaultsError = $derived(data.defaultsError);
+	const defaultsMessage = $derived(
+		form && 'message' in form && typeof form.message === 'string' ? form.message : null
+	);
+
+	/** "2026-06-14T18:00:00.000Z" -> "2026-06-14 18:00 UTC". */
+	function formatUtc(d: Date): string {
+		return `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)} UTC`;
+	}
 </script>
 
 <svelte:head>
@@ -35,8 +45,41 @@
 		<Button variant="ghost" href="/admin">Back to weeks</Button>
 	</AdminActions>
 
+	{#if plan}
+		<Card>
+			<form method="POST" action="?/createDefault" use:enhance class="form">
+				<h2 class="card-title">Next week (from defaults)</h2>
+				<p class="field-hint">
+					One click creates the next week from
+					<code>src/lib/server/config/week-defaults.ts</code> — edit that file to change what
+					gets created:
+				</p>
+				<ul class="plan-list">
+					<li>Sign-ups open: <strong>{formatUtc(plan.releaseTime)}</strong></li>
+					{#each plan.swims as swim (swim.swimDate + swim.swimTime)}
+						<li>Swim: <strong>{swim.swimDate} {swim.swimTime} UTC</strong> (default lanes)</li>
+					{/each}
+					{#if plan.swims.length === 0}
+						<li>No default swims configured.</li>
+					{/if}
+				</ul>
+				{#if defaultsMessage}
+					<p class="form-error" role="alert">{defaultsMessage}</p>
+				{/if}
+				<Button type="submit">Create next week with defaults</Button>
+			</form>
+		</Card>
+	{:else if defaultsError}
+		<Card>
+			<h2 class="card-title">Next week (from defaults)</h2>
+			<p class="form-error" role="alert">
+				The defaults file is invalid: {defaultsError}
+			</p>
+		</Card>
+	{/if}
+
 	<Card>
-		<form method="POST" use:enhance class="form">
+		<form method="POST" action="?/createManual" use:enhance class="form">
 			<p class="field-hint">
 				The whole week opens for claiming at this moment. Every swim you add must be at or
 				after this time.
@@ -89,6 +132,36 @@
 		margin: 0;
 		font-size: 0.875rem;
 		color: var(--color-nav-text);
+	}
+
+	.card-title {
+		margin: 0;
+		font-size: 1.0625rem;
+		font-weight: 700;
+		color: var(--color-ink);
+	}
+
+	.plan-list {
+		margin: 0;
+		padding-left: 1.25rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+		font-size: 0.9375rem;
+		color: var(--color-text);
+	}
+
+	.form-error {
+		margin: 0;
+		font-size: 0.875rem;
+		font-weight: 600;
+		color: var(--color-danger);
+	}
+
+	code {
+		font-size: 0.8125rem;
+		background-color: var(--color-header-border);
+		padding: 0.1rem 0.3rem;
 	}
 
 	.field-row {
