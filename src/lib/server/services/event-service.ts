@@ -128,6 +128,15 @@ export interface AdminSwimView {
 
 export type DeleteWeekResult = { ok: true } | { ok: false; error: 'not_found'; message: string };
 
+export interface UpdateWeekReleaseTimeInput {
+	releaseTime?: string | Date | null;
+}
+
+export type UpdateWeekReleaseTimeResult =
+	| { ok: true; releaseTime: Date }
+	| { ok: false; error: 'validation'; fieldErrors: FieldError[] }
+	| { ok: false; error: 'not_found'; message: string };
+
 export type GetWeekForAdminResult =
 	| {
 			ok: true;
@@ -928,6 +937,81 @@ export class EventService {
 		}
 
 		return { ok: true };
+	}
+
+	/**
+	 * Change a week's release time (the single moment that gates claiming for the
+	 * whole week). The new release must be a valid moment and must stay on or
+	 * before EVERY existing swim's datetime — the same Req 1.4 invariant addSwim
+	 * enforces at creation time — otherwise the update is rejected as validation
+	 * and nothing changes. A single guarded UPDATE does the write.
+	 */
+	async updateWeekReleaseTime(
+		weekId: string,
+		input: UpdateWeekReleaseTimeInput
+	): Promise<UpdateWeekReleaseTimeResult> {
+		const parsed = createWeekSchema.safeParse({
+			releaseTime: input.releaseTime ?? undefined
+		});
+		if (!parsed.success) {
+			return {
+				ok: false,
+				error: 'validation',
+				fieldErrors: parsed.error.issues.map((issue) => ({
+					field: String(issue.path[0] ?? 'form'),
+					message: issue.message
+				}))
+			};
+		}
+		const releaseTime =
+			parsed.data.releaseTime instanceof Date
+				? parsed.data.releaseTime
+				: new Date(parsed.data.releaseTime);
+		if (isNaN(releaseTime.getTime())) {
+			return {
+				ok: false,
+				error: 'validation',
+				fieldErrors: [{ field: 'releaseTime', message: 'release time is required' }]
+			};
+		}
+
+		const weeks = await this.db
+			.select({ id: signupEvent.id })
+			.from(signupEvent)
+			.where(eq(signupEvent.id, weekId))
+			.limit(1);
+		if (weeks.length === 0) {
+			return { ok: false, error: 'not_found', message: 'Week not found' };
+		}
+
+		// Req 1.4 re-checked against the existing swims: the release must be on or
+		// before every swim datetime, exactly as addSwim validates at insert time.
+		const swims = await this.db
+			.select({ swimDate: swim.swimDate, swimTime: swim.swimTime })
+			.from(swim)
+			.where(eq(swim.eventId, weekId));
+		for (const s of swims) {
+			if (releaseTime.getTime() > combinedSwimDatetime(s.swimDate, s.swimTime).getTime()) {
+				return {
+					ok: false,
+					error: 'validation',
+					fieldErrors: [
+						{
+							field: 'releaseTime',
+							message: `release time must be on or before every swim (${s.swimDate} ${s.swimTime} is earlier)`
+						}
+					]
+				};
+			}
+		}
+
+		const updated = await this.db
+			.update(signupEvent)
+			.set({ releaseTime })
+			.where(eq(signupEvent.id, weekId))
+			.returning({ releaseTime: signupEvent.releaseTime });
+
+		return { ok: true, releaseTime: updated[0].releaseTime };
 	}
 
 	/**

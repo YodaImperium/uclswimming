@@ -51,8 +51,7 @@
 				<h2 class="card-title">Next week (from defaults)</h2>
 				<p class="field-hint">
 					One click creates the next week from
-					<code>src/lib/server/config/week-defaults.ts</code> — edit that file to change what
-					gets created:
+					<code>src/lib/server/config/week-defaults.ts</code>:
 				</p>
 				<ul class="plan-list">
 					<li>Sign-ups open: <strong>{formatUtc(plan.releaseTime)}</strong></li>

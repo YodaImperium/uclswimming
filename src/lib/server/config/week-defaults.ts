@@ -53,10 +53,11 @@ export interface WeekDefaultsConfig {
  * UTC, with swims on Tuesday 18:00 and Thursday 19:30 UTC.
  */
 export const WEEK_DEFAULTS: unknown = {
-	release: { day: 'sunday', time: '18:00' },
-	swims: [
-		{ day: 'tuesday', time: '18:00' },
-		{ day: 'thursday', time: '19:30' }
+	release: { day: 'saturday', time: '18:00' },
+  swims: [
+    { day: 'monday', time: '18:00'},
+		{ day: 'tuesday', time: '20:00' },
+		{ day: 'thursday', time: '20:00' }
 	]
 };
 
@@ -124,21 +125,31 @@ function addDaysUtc(date: Date, days: number): Date {
 }
 
 /**
+ * Place each configured swim on its weekday within the 7-day window starting at
+ * the given release moment (a swim on the release weekday lands on the release
+ * date itself). Anchored to the ACTUAL release weekday, so an admin-edited
+ * release date keeps the swims on their configured weekdays.
+ */
+export function swimsForRelease(
+	config: WeekDefaultsConfig,
+	releaseTime: Date
+): { swimDate: string; swimTime: string }[] {
+	const releaseDay = releaseTime.getUTCDay();
+	return config.swims.map((swim) => {
+		const offset = (weekdayIndex(swim.day) - releaseDay + 7) % 7;
+		const swimDate = addDaysUtc(releaseTime, offset).toISOString().slice(0, 10);
+		return { swimDate, swimTime: swim.time };
+	});
+}
+
+/**
  * Compute the concrete "next week" plan from the (already parsed) defaults:
  * the release is the next future occurrence of the configured release
- * weekday+time, and each swim lands on its weekday within the 7-day window
+ * weekday+time, and each swim lands on its weekday in the 7-day window
  * starting at the release date. Pure — `now` is injectable for tests.
  */
 export function nextWeekPlan(config: WeekDefaultsConfig, now: Date): WeekPlan {
 	const releaseTime = nextOccurrence(weekdayIndex(config.release.day), config.release.time, now);
 	const releaseDate = releaseTime.toISOString().slice(0, 10);
-	const releaseIdx = weekdayIndex(config.release.day);
-
-	const swims = config.swims.map((swim) => {
-		const offset = (weekdayIndex(swim.day) - releaseIdx + 7) % 7;
-		const swimDate = addDaysUtc(releaseTime, offset).toISOString().slice(0, 10);
-		return { swimDate, swimTime: swim.time };
-	});
-
-	return { releaseTime, releaseDate, swims };
+	return { releaseTime, releaseDate, swims: swimsForRelease(config, releaseTime) };
 }

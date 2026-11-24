@@ -6,6 +6,7 @@
 // identity). An unknown id throws a 404 (rendered by +error.svelte).
 //
 // Actions:
+//   - updateRelease: change the week's release time (re-validated against swims).
 //   - addSwim / removeSwim: manage the swims in this week (Req 1/2).
 //   - deleteWeek: delete the whole week (cascades swims/lanes/spots/claims).
 //   - removeClaim / addManualClaim / moveClaim: per-swim sign-up management;
@@ -54,6 +55,17 @@ function toFieldErrorMap(fieldErrors: FieldError[]): Record<string, string> {
 		if (!(fe.field in map)) map[fe.field] = fe.message;
 	}
 	return map;
+}
+
+/**
+ * Combine a `type="date"` (YYYY-MM-DD) and `type="time"` (HH:MM) value into a
+ * UTC ISO string — the same `...Z` convention as EventService's combined swim
+ * datetime. Returns null if either part is missing so validation fires.
+ */
+function combineReleaseDateTime(date: string, time: string): string | null {
+	if (!date || !time) return null;
+	const hhmmss = time.length === 5 ? `${time}:00` : time;
+	return `${date}T${hhmmss}Z`;
 }
 
 export const actions: Actions = {
@@ -167,6 +179,33 @@ export const actions: Actions = {
 		}
 
 		return { ok: true, action: 'moveClaim' as const };
+	},
+
+	// Change the week's release time (when sign-ups open). Reads `releaseDate` +
+	// `releaseTime`, re-validates against the week's existing swims (release must
+	// stay on or before every swim), and re-renders in place on success.
+	updateRelease: async ({ request, params, locals, url }) => {
+		requireAdmin(locals, url.pathname + url.search);
+		const form = await request.formData();
+		const releaseDate = String(form.get('releaseDate') ?? '');
+		const releaseTimeOfDay = String(form.get('releaseTime') ?? '');
+		const releaseTime = combineReleaseDateTime(releaseDate, releaseTimeOfDay);
+
+		const result = await new EventService().updateWeekReleaseTime(params.id, { releaseTime });
+
+		if (!result.ok) {
+			if (result.error === 'not_found') {
+				throw error(404, 'This sign-up week could not be found.');
+			}
+			return fail(400, {
+				action: 'updateRelease',
+				error: 'validation',
+				fieldErrors: toFieldErrorMap(result.fieldErrors),
+				values: { releaseDate, releaseTime: releaseTimeOfDay }
+			});
+		}
+
+		return { ok: true, action: 'updateRelease' as const };
 	},
 
 	// Delete the entire week. The DB schema cascades, so this removes all the

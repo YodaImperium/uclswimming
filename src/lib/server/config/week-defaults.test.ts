@@ -13,6 +13,7 @@ import {
 	WEEK_DEFAULTS,
 	nextWeekPlan,
 	parseWeekDefaults,
+	swimsForRelease,
 	type WeekDefaultsConfig
 } from './week-defaults';
 
@@ -95,5 +96,27 @@ describe('nextWeekPlan', () => {
 			const swimDatetime = new Date(`${swim.swimDate}T${swim.swimTime}:00Z`);
 			expect(swimDatetime.getTime()).toBeGreaterThanOrEqual(plan.releaseTime.getTime());
 		}
+	});
+});
+
+describe('swimsForRelease', () => {
+	it('anchors swims to the actual release weekday, not the configured one', () => {
+		// 2026-06-15 is a Monday; with a Monday release the Tuesday swim is the
+		// next day and the Thursday swim three days later.
+		const release = new Date('2026-06-15T18:00:00Z');
+		expect(release.getUTCDay()).toBe(1); // Monday
+		const swims = swimsForRelease(config(), release);
+		expect(swims).toEqual([
+			{ swimDate: '2026-06-16', swimTime: '18:00' },
+			{ swimDate: '2026-06-18', swimTime: '19:30' }
+		]);
+	});
+
+	it('wraps a swim scheduled before the release weekday into the next week window', () => {
+		// Release on Thursday 2026-06-18; a Tuesday swim lands on 2026-06-23
+		// (offset (2 - 4 + 7) % 7 = 5 days after the release).
+		const release = new Date('2026-06-18T18:00:00Z');
+		const cfg = config({ swims: [{ day: 'tuesday', time: '18:00' }] });
+		expect(swimsForRelease(cfg, release)).toEqual([{ swimDate: '2026-06-23', swimTime: '18:00' }]);
 	});
 });

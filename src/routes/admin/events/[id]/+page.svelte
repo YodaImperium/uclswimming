@@ -33,8 +33,27 @@
 			: {}
 	);
 	const addSwimValues = $derived(
-		form && 'action' in form && form.action === 'addSwim' ? form.values : undefined
+		form && 'action' in form && form.action === 'addSwim' && 'values' in form
+			? (form.values as { swimDate?: string; swimTime?: string })
+			: undefined
 	);
+
+	const releaseErrors = $derived(
+		form && 'action' in form && form.action === 'updateRelease' && form.fieldErrors
+			? form.fieldErrors
+			: {}
+	);
+	const releaseValues = $derived(
+		form && 'action' in form && form.action === 'updateRelease' && 'values' in form
+			? (form.values as { releaseDate?: string; releaseTime?: string })
+			: undefined
+	);
+	const releaseUpdated = $derived(
+		form && 'ok' in form && form.ok === true && 'action' in form && form.action === 'updateRelease'
+	);
+	/** Current release as YYYY-MM-DD / HH:MM for the date/time inputs. */
+	const releaseDateValue = $derived(data.week.releaseTime.toISOString().slice(0, 10));
+	const releaseTimeValue = $derived(data.week.releaseTime.toISOString().slice(11, 16));
 
 	const displayNameError = $derived(
 		form && form.error === 'validation' && 'fieldErrors' in form && form.fieldErrors
@@ -145,6 +164,45 @@
 	{#if conflictMessage}
 		<p class="banner-error" role="alert">{conflictMessage}</p>
 	{/if}
+
+	<!-- Edit when sign-ups open for this week. -->
+	<section aria-labelledby="release-heading" class="section">
+		<SectionTitle id="release-heading">When sign-ups open</SectionTitle>
+		<Card>
+			<p class="field-hint">
+				Current release: <strong>{formatDateTime(data.week.releaseTime)} UTC</strong>. The whole
+				week becomes claimable at this moment; it must stay on or before every swim.
+			</p>
+			{#if releaseUpdated}
+				<p class="banner-ok" role="status">Release time updated.</p>
+			{/if}
+			<form method="POST" action="?/updateRelease" use:enhance class="add-swim-form">
+				<div class="field-row">
+					<FormField id="release-date" label="Release date" error={releaseErrors.releaseTime}>
+						<input
+							id="release-date"
+							name="releaseDate"
+							type="date"
+							required
+							value={releaseValues?.releaseDate ?? releaseDateValue}
+							aria-invalid={releaseErrors.releaseTime ? 'true' : undefined}
+						/>
+					</FormField>
+					<FormField id="release-time" label="Release time (UTC)" error={releaseErrors.releaseTime}>
+						<input
+							id="release-time"
+							name="releaseTime"
+							type="time"
+							required
+							value={releaseValues?.releaseTime ?? releaseTimeValue}
+							aria-invalid={releaseErrors.releaseTime ? 'true' : undefined}
+						/>
+					</FormField>
+				</div>
+				<Button type="submit">Save release time</Button>
+			</form>
+		</Card>
+	</section>
 
 	<!-- Add a swim to the week. -->
 	<section aria-labelledby="add-swim-heading" class="section">
@@ -275,6 +333,24 @@
 		color: var(--color-danger);
 		font-weight: 600;
 		font-size: 0.9375rem;
+	}
+
+	.banner-ok {
+		margin: 0;
+		padding: 0.75rem 1rem;
+		background-color: var(--color-surface);
+		border: 1px solid var(--color-header-border);
+		border-left: 4px solid var(--color-accent-alt);
+		border-radius: 0.5rem;
+		color: var(--color-accent-alt);
+		font-weight: 600;
+		font-size: 0.9375rem;
+	}
+
+	.field-hint {
+		margin: 0;
+		font-size: 0.875rem;
+		color: var(--color-nav-text);
 	}
 
 	.section {
