@@ -171,10 +171,10 @@
 
 	<!-- Edit when sign-ups open for this week. -->
 	<section aria-labelledby="release-heading" class="section">
-		<SectionTitle id="release-heading">When sign-ups open</SectionTitle>
+		<SectionTitle id="release-heading">Visibility</SectionTitle>
 		<Card>
 			<p class="field-hint">
-				Current release: <strong>{formatDateTime(data.week.releaseTime)} UTC</strong>. The whole
+				Current release: <strong>{formatDateTime(data.week.releaseTime)}</strong>. The whole
 				week becomes claimable at this moment; it must stay on or before every swim.
 			</p>
 			{#if releaseUpdated}
@@ -192,7 +192,7 @@
 							aria-invalid={releaseErrors.releaseTime ? 'true' : undefined}
 						/>
 					</FormField>
-					<FormField id="release-time" label="Release time (UTC)" error={releaseErrors.releaseTime}>
+					<FormField id="release-time" label="Release time" error={releaseErrors.releaseTime}>
 						<input
 							id="release-time"
 							name="releaseTime"
