@@ -17,11 +17,16 @@
 <script lang="ts">
 	import type { ActionData, PageData } from './$types';
 	import { toast } from 'svelte-sonner';
-	import SwimRow from '#lib/components/SwimRow.svelte';
+	import SwimRow, { type SwimLocation } from '#lib/components/SwimRow.svelte';
 	import Toast from '#lib/components/Toast.svelte';
 	import Toaster from '#lib/components/ui/sonner/sonner.svelte';
 	import ToggleGroup from '#lib/components/ui/toggle-group/toggle-group.svelte';
 	import ToggleGroupItem from '#lib/components/ui/toggle-group/toggle-group-item.svelte';
+	import Badge from '#lib/components/ui/badge/badge.svelte';
+	import IconCalendarWeek from '@tabler/icons-svelte/icons/calendar-week';
+	import IconPool from '@tabler/icons-svelte/icons/pool';
+	import IconUsers from '@tabler/icons-svelte/icons/users';
+	import IconClock from '@tabler/icons-svelte/icons/clock';
 	import HalftoneReveal from '#lib/components/HalftoneReveal.svelte';
 	import coverSrc from '#lib/assets/uclchristmas.jpg?url';
 
@@ -239,12 +244,40 @@
 	let laneFilter = $state('all');
 
 	/**
+	 * DUMMY location shown for every swim until the data model carries a real
+	 * one — deliberately hardcoded here, not wired to the server yet. Shown in
+	 * the swim's details pop-up together with the map.
+	 */
+	const DUMMY_LOCATION: SwimLocation = {
+		name: 'UCL Pool',
+		address: 'Gower Street, London WC1E 6BT',
+		lat: 51.5246,
+		lng: -0.134
+	};
+
+	/**
 	 * Pill styling for one lane-filter option: brand-filled when selected
 	 * (bits-ui single-select sets data-state="on" / aria-checked), soft brand
 	 * tint on hover otherwise, and a 44px touch target (Req 9.2).
 	 */
 	const laneFilterItemClass =
 		'rounded-full min-h-11 px-4 text-sm hover:bg-brand-soft data-[state=on]:bg-brand data-[state=on]:hover:bg-brand-hover data-[state=on]:text-on-brand data-[state=on]:hover:text-on-brand data-[state=on]:border-brand aria-pressed:bg-brand aria-pressed:text-on-brand aria-pressed:border-brand';
+
+	// --- Hero meta badges (shadcn Badge, themed via utilities) ---------------
+	//
+	// The lyra badge base is small and square (h-5, rounded-none); these
+	// overrides turn it into a roomier pill. `default` variant is brand-filled
+	// (--color-primary aliases the brand token), `outline` is the neutral one.
+
+	/** Neutral outline badge for the plain week facts (range, swims, spots). */
+	const metaBadgeClass = 'rounded-full h-auto px-2.5 py-1 gap-1.5 text-muted';
+	/** Brand-filled badge for the sign-up status (open / countdown). */
+	const statusBadgeClass = 'rounded-full h-auto px-3 py-1 font-semibold gap-1.5 tabular-nums';
+	/** Success-tinted override for the "open now" state. */
+	const openBadgeClass =
+		'bg-[color-mix(in_srgb,var(--color-success)_12%,var(--color-surface))] text-success';
+	/** Brand-soft badge for the signed-in member. */
+	const signedInBadgeClass = 'bg-brand-soft text-brand';
 
 	/**
 	 * The swims as displayed under the current lane filter. With a specific
@@ -317,24 +350,49 @@
 		<header class="event-hero">
 			<div class="event-info">
 			<h1 class="event-title">Fitness Squad Sessions</h1>
-			<!-- Week meta lives here, next to the cover: the whole calendar week
-			     (Mon–Sun), swim count, and spots taken. -->
-			<p class="event-meta">
-				{weekRangeLabel} · {sortedSwims.length}
-				{sortedSwims.length === 1 ? 'swim' : 'swims'} · {totalSignedUp} of {totalSpots} spots taken
-			</p>
-			{#if signupsOpen}
-				<p class="signup-status open">Sign-ups open now</p>
-			{:else}
-				<p class="signup-status" role="timer" aria-label="Time until sign-ups open">
-					Sign-ups open in {releaseCountdown}
-				</p>
-			{/if}
-			{#if signedIn}
-				<p class="signed-in" aria-live="polite">
-					Signed in as <strong>{signedIn.displayName}</strong>
-				</p>
-			{/if}
+			<!-- Meta row next to the cover: each fact is a shadcn Badge — the whole
+			     calendar week (Mon–Sun), swim count, spots taken — plus the sign-up
+			     status badge (open / live countdown) and the signed-in badge. -->
+			<ul class="event-meta" aria-label="This week’s details">
+				<li>
+					<Badge variant="outline" class={metaBadgeClass}>
+						<IconCalendarWeek aria-hidden="true" />{weekRangeLabel}
+					</Badge>
+				</li>
+				<li>
+					<Badge variant="outline" class={metaBadgeClass}>
+						<IconPool aria-hidden="true" />
+						{sortedSwims.length}
+						{sortedSwims.length === 1 ? 'swim' : 'swims'}
+					</Badge>
+				</li>
+				<li>
+					<Badge variant="outline" class={metaBadgeClass}>
+						<IconUsers aria-hidden="true" />
+						{totalSignedUp} of {totalSpots} spots taken
+					</Badge>
+				</li>
+				<li>
+					{#if signupsOpen}
+						<Badge class="{statusBadgeClass} {openBadgeClass}">Sign-ups open now</Badge>
+					{:else}
+						<Badge class={statusBadgeClass} role="timer" aria-label="Time until sign-ups open">
+							<IconClock aria-hidden="true" />Sign-ups open in {releaseCountdown}
+						</Badge>
+					{/if}
+				</li>
+				{#if signedIn}
+					<li>
+						<Badge
+							variant="outline"
+							class="{metaBadgeClass} {signedInBadgeClass}"
+							aria-live="polite"
+						>
+							Signed in as <strong>{signedIn.displayName}</strong>
+						</Badge>
+					</li>
+				{/if}
+			</ul>
 			</div>
 		</header>
 	</div>
@@ -388,7 +446,7 @@
 				class="w-full flex-wrap"
 				aria-labelledby="lane-filter-label"
 			>
-				<ToggleGroupItem value="all" class={laneFilterItemClass}>All lanes</ToggleGroupItem>
+				<ToggleGroupItem value="all" class={laneFilterItemClass}>All</ToggleGroupItem>
 				{#each laneNames as name (name)}
 					<ToggleGroupItem value={name} class={laneFilterItemClass}>{name}</ToggleGroupItem>
 				{/each}
@@ -407,6 +465,7 @@
 			{#each visibleSwims as swim (swim.swimId)}
 				<SwimRow
 					{swim}
+					location={DUMMY_LOCATION}
 					disabled={anyPending || claimedSwimId === swim.swimId}
 					myClaims={effectiveMyClaims}
 					erroredLaneId={erroredSwimId === swim.swimId ? erroredLaneId : null}
@@ -496,10 +555,6 @@
 		.event-title {
 			font-size: 2rem;
 		}
-
-		.event-meta {
-			font-size: 1rem;
-		}
 	}
 
 	.event-hero {
@@ -524,40 +579,19 @@
 		line-height: 1.15;
 	}
 
+	/* Meta row: a wrapping list of shadcn Badges (styled via the utility class
+	 * consts in the script, since scoped CSS cannot reach into the Badge). */
 	.event-meta {
-		margin: 0;
-		font-size: 0.9375rem;
-		color: var(--color-muted);
+		list-style: none;
+		margin: 0.25rem 0 0;
+		padding: 0;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
 	}
 
-	/* Signed-in state as a small brand-tinted chip, not a text line. */
-	.signed-in {
-		margin: 0.5rem 0 0;
-		align-self: flex-start;
-		font-size: 0.8125rem;
-		color: var(--color-brand);
-		background-color: var(--color-brand-soft);
-		padding: 0.25rem 0.75rem;
-		border-radius: 999px;
-	}
-
-	/* Sign-up release status chip in the hero meta: success tint when the week
-	 * is open, brand tint with a live countdown until week.releaseTime. */
-	.signup-status {
-		margin: 0.5rem 0 0;
-		align-self: flex-start;
-		font-size: 0.8125rem;
-		font-weight: 600;
-		color: var(--color-brand);
-		background-color: var(--color-brand-soft);
-		padding: 0.25rem 0.75rem;
-		border-radius: 999px;
-		font-variant-numeric: tabular-nums;
-	}
-
-	.signup-status.open {
-		color: var(--color-success);
-		background-color: color-mix(in srgb, var(--color-success) 12%, var(--color-surface));
+	.event-meta li {
+		display: flex;
 	}
 
 	/* Countdown inside the "spot reserved" toast. */
