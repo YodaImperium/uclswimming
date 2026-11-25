@@ -167,14 +167,16 @@
 </svelte:head>
 
 <main class="page">
-	<!-- Cover image (Luma-style event hero), hardcoded for now -->
-	<div class="cover">
-		<enhanced:img src="#lib/assets/fblogo.png" alt="Swimming pool lanes at sunset" class="cover-img"/>
-	</div>
+	<!-- Split hero: on wide screens the event info sits on the left and the
+	     square cover thumbnail on the right (Luma-style); on mobile the cover
+	     stays on top and the info below it. -->
+	<div class="top-split">
+		<div class="cover">
+			<enhanced:img src="#lib/assets/fblogo.png" alt="Swimming pool lanes at sunset" class="cover-img"/>
+		</div>
 
-	<!-- Week hero -->
-	<header class="event-hero">
-		<div class="event-info">
+		<header class="event-hero">
+			<div class="event-info">
 			<h1 class="event-title">Fitness Squad</h1>
 			<p class="event-meta">Sign up for this week’s swims</p>
 			<p class="event-count">{totalSignedUp} of {totalSpots} spots taken this week</p>
@@ -183,8 +185,9 @@
 					Signed in as <strong>{signedIn.displayName}</strong>
 				</p>
 			{/if}
-		</div>
-	</header>
+			</div>
+		</header>
+	</div>
 
 	<!-- Status toasts (fly in, auto-dismiss; the reserved one stays until acted on) -->
 	{#if alreadyClaimed && form && 'message' in form}
@@ -283,6 +286,13 @@
 		gap: 1.5rem;
 	}
 
+	/* Top of the page: stacked on mobile (cover above the event info). */
+	.top-split {
+		display: flex;
+		flex-direction: column;
+		gap: 1.5rem;
+	}
+
 	/* Luma-style cover image at the top of the sign-up page. */
 	.cover {
 		width: 100%;
@@ -300,12 +310,48 @@
 		object-fit: cover;
 	}
 
-	/* The cover stays square at every size; on larger screens cap its width
-	 * (centered) so the square never becomes huge. */
-	@media (min-width: 42rem) {
+	/* The cover stays square at every size; on medium screens cap its width
+	 * (centered) so the square never becomes huge while still stacked. */
+	@media (min-width: 42rem) and (max-width: 47.99rem) {
 		.cover {
 			max-width: 26rem;
 			margin-inline: auto;
+		}
+	}
+
+	/*
+	 * Wide screens: split view — the event info (title, meta, counts) on the
+	 * left, the square cover as a thumbnail on the right, vertically centered
+	 * like a Luma event page. The swim rows below span the full width.
+	 */
+	@media (min-width: 48rem) {
+		.page {
+			max-width: 68rem;
+		}
+
+		.top-split {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) minmax(14rem, 20rem);
+			gap: 2.5rem;
+			align-items: center;
+		}
+
+		.event-hero {
+			order: 1;
+		}
+
+		.cover {
+			order: 2;
+			max-width: none;
+			margin-inline: 0;
+		}
+
+		.event-title {
+			font-size: 2rem;
+		}
+
+		.event-meta {
+			font-size: 1rem;
 		}
 	}
 

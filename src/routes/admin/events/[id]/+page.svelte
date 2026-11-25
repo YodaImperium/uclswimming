@@ -174,8 +174,7 @@
 		<SectionTitle id="release-heading">Visibility</SectionTitle>
 		<Card>
 			<p class="field-hint">
-				Current release: <strong>{formatDateTime(data.week.releaseTime)}</strong>. The whole
-				week becomes claimable at this moment; it must stay on or before every swim.
+				Current release: <strong>{formatDateTime(data.week.releaseTime)}</strong>.
 			</p>
 			{#if releaseUpdated}
 				<p class="banner-ok" role="status">Release time updated.</p>
