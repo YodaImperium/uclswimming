@@ -6,6 +6,13 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import { enhancedImages } from '@sveltejs/enhanced-img';
 
 export default defineConfig({
+	// svelte-sonner / mode-watcher ship raw .svelte files; if Vite dev SSR
+	// externalizes them, plain Node imports dist/*.svelte and crashes with
+	// "Unknown file extension .svelte" (e.g. on the post-login redirect).
+	// Force them through the Svelte compiler in SSR.
+	ssr: {
+		noExternal: ['svelte-sonner', 'mode-watcher']
+	},
 	plugins: [
 		tailwindcss(),
 		enhancedImages(),

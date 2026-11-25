@@ -16,8 +16,10 @@
 -->
 <script lang="ts">
 	import type { ActionData, PageData } from './$types';
+	import { toast } from 'svelte-sonner';
 	import LaneCard from '#lib/components/LaneCard.svelte';
 	import Toast from '#lib/components/Toast.svelte';
+	import Toaster from '#lib/components/ui/sonner/sonner.svelte';
 	import HalftoneReveal from '#lib/components/HalftoneReveal.svelte';
 	import coverSrc from '#lib/assets/fblogo.png?url';
 
@@ -112,6 +114,37 @@
 		const minutes = Math.floor(totalSeconds / 60);
 		const seconds = totalSeconds % 60;
 		return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+	});
+
+	// --- Informational toasts (shadcn-svelte sonner) -------------------------
+	//
+	// Only the purely informational outcomes go through the sonner Toaster
+	// mounted below (bottom-left on desktop, full-width bottom on mobile).
+	// The login-flow toasts ("Spot reserved!" / "Reservation expired") keep the
+	// custom Toast component — they are sticky and carry the countdown and the
+	// sign-in link. Each action response replaces `form`, so comparing object
+	// identity fires exactly one toast per response.
+
+	let handledForm: ActionData | null = null;
+
+	$effect(() => {
+		if (!form || form === handledForm) return;
+		handledForm = form;
+
+		if (alreadyClaimed && 'message' in form) toast.error(String(form.message));
+		if (released) {
+			toast.success('Spot cancelled', {
+				description: 'Your spot has been released and is now available again.'
+			});
+		}
+		if (confirmed) {
+			toast.success("You're in!", {
+				description: 'Your spot is confirmed under your account.'
+			});
+		}
+		if ('message' in form && !claimed && form.error === 'not_open') {
+			toast.error(String(form.message));
+		}
 	});
 
 	// --- Formatting --------------------------------------------------------
@@ -211,22 +244,14 @@
 		</header>
 	</div>
 
-	<!-- Status toasts (fly in, auto-dismiss; the reserved one stays until acted on) -->
-	{#if alreadyClaimed && form && 'message' in form}
-		<Toast variant="error" title={String(form.message)} role="alert" />
-	{/if}
+	<!-- Informational outcomes (cancelled / confirmed / plain errors) surface as
+	     sonner toasts — bottom-left on desktop, full-width bottom on mobile.
+	     Fired from the action result via the effect above. -->
+	<Toaster position="bottom-left" />
 
-	{#if released}
-		<Toast variant="success" title="Spot cancelled">
-			Your spot has been released and is now available again.
-		</Toast>
-	{/if}
-
-	{#if confirmed}
-		<Toast variant="success" title="You're in!">
-			Your spot is confirmed under your account.
-		</Toast>
-	{:else if claimed}
+	<!-- Login-flow toasts stay on the custom Toast component: sticky, with the
+	     countdown and the sign-in link (the reserved one stays until acted on). -->
+	{#if claimed && !confirmed}
 		{#if expired}
 			<Toast variant="error" title="Reservation expired" role="alert" duration={0}>
 				{EXPIRY_MESSAGE}
@@ -243,10 +268,6 @@
 				</a>
 			</Toast>
 		{/if}
-	{/if}
-
-	{#if form && 'message' in form && !claimed && form.error === 'not_open'}
-		<Toast variant="error" title={String(form.message)} role="alert" />
 	{/if}
 
 	<!-- The week, one row per swim (chronological) -->
