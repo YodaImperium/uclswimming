@@ -23,7 +23,7 @@
 	import ToggleGroup from '#lib/components/ui/toggle-group/toggle-group.svelte';
 	import ToggleGroupItem from '#lib/components/ui/toggle-group/toggle-group-item.svelte';
 	import HalftoneReveal from '#lib/components/HalftoneReveal.svelte';
-	import coverSrc from '#lib/assets/fblogo.png?url';
+	import coverSrc from '#lib/assets/uclchristmas.jpg?url';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
