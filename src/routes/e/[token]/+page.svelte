@@ -17,8 +17,7 @@
 <script lang="ts">
 	import type { ActionData, PageData } from './$types';
 	import { toast } from 'svelte-sonner';
-	import LaneCard from '#lib/components/LaneCard.svelte';
-	import WeekSection from '#lib/components/WeekSection.svelte';
+	import SwimRow from '#lib/components/SwimRow.svelte';
 	import Toast from '#lib/components/Toast.svelte';
 	import Toaster from '#lib/components/ui/sonner/sonner.svelte';
 	import ToggleGroup from '#lib/components/ui/toggle-group/toggle-group.svelte';
@@ -98,11 +97,11 @@
 		claimed && form && 'expiresAt' in form ? new Date(form.expiresAt as string) : null
 	);
 
+	// Ticking clock shared by the claim-expiry countdown (Req 4.3) and the
+	// sign-up release countdown shown in the hero meta.
 	let now = $state(Date.now());
 
 	$effect(() => {
-		if (!expiresAt) return;
-		now = Date.now();
 		const id = setInterval(() => {
 			now = Date.now();
 		}, 1000);
@@ -117,6 +116,28 @@
 		const minutes = Math.floor(totalSeconds / 60);
 		const seconds = totalSeconds % 60;
 		return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+	});
+
+	// --- Sign-up release status (week.releaseTime) ---------------------------
+	//
+	// The week's single release time is when sign-ups open: before it the hero
+	// meta shows a live countdown, after it an "open" chip.
+
+	const releaseTime = $derived(new Date(data.week.releaseTime));
+	const signupsOpen = $derived(!isNaN(releaseTime.getTime()) && releaseTime.getTime() <= now);
+
+	/** "3d 4h 12m" / "4h 12m 05s" / "2m 05s" until the week's release time. */
+	const releaseCountdown = $derived.by(() => {
+		if (isNaN(releaseTime.getTime())) return '';
+		const totalSeconds = Math.max(0, Math.ceil((releaseTime.getTime() - now) / 1000));
+		const d = Math.floor(totalSeconds / 86400);
+		const h = Math.floor((totalSeconds % 86400) / 3600);
+		const m = Math.floor((totalSeconds % 3600) / 60);
+		const s = totalSeconds % 60;
+		const ss = s.toString().padStart(2, '0');
+		if (d > 0) return `${d}d ${h}h ${m}m`;
+		if (h > 0) return `${h}h ${m}m ${ss}s`;
+		return `${m}m ${ss}s`;
 	});
 
 	// --- Informational toasts (shadcn-svelte sonner) -------------------------
@@ -152,61 +173,31 @@
 
 	// --- Formatting --------------------------------------------------------
 
-	function formatDate(ymd: string): string {
-		const d = new Date(`${ymd}T00:00:00Z`);
-		if (isNaN(d.getTime())) return ymd;
-		return d.toLocaleDateString(undefined, {
-			weekday: 'long',
-			day: 'numeric',
-			month: 'long',
-			timeZone: 'GMT'
-		});
-	}
-
-	function formatTime(hms: string): string {
-		return hms.slice(0, 5);
-	}
-
-	/** "YYYY-MM-DD" -> { month: 'NOV', day: '03' } for a swim's date block. */
-	function dateBlock(ymd: string): { month: string; day: string } {
-		const d = new Date(`${ymd}T00:00:00Z`);
-		if (isNaN(d.getTime())) return { month: '', day: '' };
-		return {
-			month: d.toLocaleDateString('en', { month: 'short', timeZone: 'UTC' }).toUpperCase(),
-			day: d.toLocaleDateString('en', { day: '2-digit', timeZone: 'UTC' })
-		};
-	}
-
-	/** "YYYY-MM-DD" -> "3 Nov 2025" (UTC, matching the date-block convention). */
-	function formatDayMonthYear(ymd: string): string {
-		const d = new Date(`${ymd}T00:00:00Z`);
-		if (isNaN(d.getTime())) return ymd;
-		return d.toLocaleDateString('en', {
+	/** Date -> "Mon 5 Jan" (UTC) — the compact day label used in week ranges. */
+	function formatWeekDay(d: Date): string {
+		return d.toLocaleDateString('en-GB', {
+			weekday: 'short',
 			day: 'numeric',
 			month: 'short',
-			year: 'numeric',
 			timeZone: 'UTC'
 		});
 	}
 
 	/**
-	 * Compact label for a week's date range (first..last swim day): a single day
-	 * stays "3 Nov 2025"; days in the same month collapse to "3 – 5 Nov 2025";
-	 * otherwise "30 Nov 2025 – 2 Dec 2025". Used as the WeekSection title so the
-	 * grouped swim rows read as one week.
+	 * The calendar week (Monday..Sunday, UTC) this sign-up week covers, anchored
+	 * on the earliest swim day (falling back to the release time when the week
+	 * has no swims yet). Returns null for an unparseable anchor.
 	 */
-	function weekLabel(first: string, last: string): string {
-		if (!last || first === last) return formatDayMonthYear(first);
-		const d1 = new Date(`${first}T00:00:00Z`);
-		const d2 = new Date(`${last}T00:00:00Z`);
-		if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return `${first} – ${last}`;
-		const sameMonth =
-			d1.getUTCFullYear() === d2.getUTCFullYear() && d1.getUTCMonth() === d2.getUTCMonth();
-		if (sameMonth) {
-			const month = d1.toLocaleDateString('en', { month: 'short', timeZone: 'UTC' });
-			return `${d1.getUTCDate()} – ${d2.getUTCDate()} ${month} ${d1.getUTCFullYear()}`;
-		}
-		return `${formatDayMonthYear(first)} – ${formatDayMonthYear(last)}`;
+	function weekBounds(anchor: Date): { monday: Date; sunday: Date } | null {
+		if (isNaN(anchor.getTime())) return null;
+		const day = new Date(
+			Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth(), anchor.getUTCDate())
+		);
+		day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7)); // back to Monday
+		const monday = day;
+		const sunday = new Date(monday);
+		sunday.setUTCDate(sunday.getUTCDate() + 6);
+		return { monday, sunday };
 	}
 
 	/** Totals across the whole week for the hero summary. */
@@ -270,18 +261,25 @@
 	);
 
 	/**
-	 * Week card header: the week's date range (first..last swim day) and swim
-	 * count — computed over the WHOLE week, not the lane-filtered view, so the
-	 * grouping label always describes everything inside the card.
+	 * Whole-week label for the hero meta next to the cover, e.g.
+	 * "Mon 10 Nov – Sun 16 Nov 2025" (the year appears once when both ends
+	 * share it). The week runs Monday to Sunday — not just first-to-last swim —
+	 * anchored on the earliest swim day (release time when there are no swims).
+	 * Also used as the swim list's accessible name.
 	 */
-	const weekTitle = $derived(
-		sortedSwims.length === 0
-			? ''
-			: weekLabel(sortedSwims[0].swimDate, sortedSwims[sortedSwims.length - 1].swimDate)
-	);
-	const weekSubtitle = $derived(
-		`${sortedSwims.length} ${sortedSwims.length === 1 ? 'swim' : 'swims'} this week`
-	);
+	const weekRangeLabel = $derived.by(() => {
+		const anchor =
+			sortedSwims.length > 0
+				? new Date(`${sortedSwims[0].swimDate}T00:00:00Z`)
+				: new Date(data.week.releaseTime);
+		const bounds = weekBounds(anchor);
+		if (!bounds) return '';
+		const { monday, sunday } = bounds;
+		const sameYear = monday.getUTCFullYear() === sunday.getUTCFullYear();
+		return sameYear
+			? `${formatWeekDay(monday)} – ${formatWeekDay(sunday)} ${sunday.getUTCFullYear()}`
+			: `${formatWeekDay(monday)} ${monday.getUTCFullYear()} – ${formatWeekDay(sunday)} ${sunday.getUTCFullYear()}`;
+	});
 </script>
 
 <svelte:head>
@@ -319,9 +317,19 @@
 		<header class="event-hero">
 			<div class="event-info">
 			<h1 class="event-title">Fitness Squad Sessions</h1>
+			<!-- Week meta lives here, next to the cover: the whole calendar week
+			     (Mon–Sun), swim count, and spots taken. -->
 			<p class="event-meta">
-				Sign up for this week’s swims · {totalSignedUp} of {totalSpots} spots taken
+				{weekRangeLabel} · {sortedSwims.length}
+				{sortedSwims.length === 1 ? 'swim' : 'swims'} · {totalSignedUp} of {totalSpots} spots taken
 			</p>
+			{#if signupsOpen}
+				<p class="signup-status open">Sign-ups open now</p>
+			{:else}
+				<p class="signup-status" role="timer" aria-label="Time until sign-ups open">
+					Sign-ups open in {releaseCountdown}
+				</p>
+			{/if}
 			{#if signedIn}
 				<p class="signed-in" aria-live="polite">
 					Signed in as <strong>{signedIn.displayName}</strong>
@@ -388,49 +396,29 @@
 		</div>
 	{/if}
 
-	<!-- The week as one grouped card (WeekSection), one row per swim
-	     (chronological) inside it, under the lane filter -->
+	<!-- Each swim is its own SwimRow card, listed chronologically under the lane
+	     filter — no outer container card around the week. The section keeps the
+	     week label as its accessible name; the week's meta (date range, sign-up
+	     status) sits in the hero above, next to the cover. -->
 	{#if visibleSwims.length === 0}
 		<p class="empty-state">No swims have been scheduled for this week yet.</p>
 	{:else}
-		<WeekSection title={weekTitle} subtitle={weekSubtitle}>
+		<section class="swim-list" aria-label={weekRangeLabel || 'This week'}>
 			{#each visibleSwims as swim (swim.swimId)}
-				<section class="swim-row" aria-labelledby={`swim-${swim.swimId}`}>
-					<div class="swim-header">
-						<div class="date-block" aria-hidden="true">
-							<span class="date-month">{dateBlock(swim.swimDate).month}</span>
-							<span class="date-day">{dateBlock(swim.swimDate).day}</span>
-						</div>
-						<div class="swim-heading-text">
-							<h2 id={`swim-${swim.swimId}`} class="swim-title">{formatDate(swim.swimDate)}</h2>
-							<p class="swim-time">{formatTime(swim.swimTime)}</p>
-						</div>
-					</div>
-
-					<div class="lane-grid">
-						{#each swim.lanes as lane (lane.laneId)}
-							{@const myLaneId =
-								effectiveMyClaims.find((c) => c.swimId === swim.swimId)?.laneId ?? null}
-							<LaneCard
-								{lane}
-								swimId={swim.swimId}
-								disabled={anyPending || claimedSwimId === swim.swimId}
-								onbusy={(busy) => {
-									anyPending = busy;
-								}}
-								signedUpLaneId={myLaneId}
-								errorMessage={erroredSwimId === swim.swimId &&
-									erroredLaneId === lane.laneId &&
-									form &&
-									'message' in form
-									? String(form.message)
-									: null}
-							/>
-						{/each}
-					</div>
-				</section>
+				<SwimRow
+					{swim}
+					disabled={anyPending || claimedSwimId === swim.swimId}
+					myClaims={effectiveMyClaims}
+					erroredLaneId={erroredSwimId === swim.swimId ? erroredLaneId : null}
+					errorMessage={erroredSwimId === swim.swimId && form && 'message' in form
+						? String(form.message)
+						: null}
+					onbusy={(busy) => {
+						anyPending = busy;
+					}}
+				/>
 			{/each}
-		</WeekSection>
+		</section>
 	{/if}
 </main>
 
@@ -553,6 +541,25 @@
 		border-radius: 999px;
 	}
 
+	/* Sign-up release status chip in the hero meta: success tint when the week
+	 * is open, brand tint with a live countdown until week.releaseTime. */
+	.signup-status {
+		margin: 0.5rem 0 0;
+		align-self: flex-start;
+		font-size: 0.8125rem;
+		font-weight: 600;
+		color: var(--color-brand);
+		background-color: var(--color-brand-soft);
+		padding: 0.25rem 0.75rem;
+		border-radius: 999px;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.signup-status.open {
+		color: var(--color-success);
+		background-color: color-mix(in srgb, var(--color-success) 12%, var(--color-surface));
+	}
+
 	/* Countdown inside the "spot reserved" toast. */
 	.countdown {
 		font-size: 2.5rem;
@@ -601,84 +608,11 @@
 		align-self: center;
 	}
 
-	/* One swim row inside the week card: a date-block + title header, then its
-	 * lanes in a grid. The hairline divider only sits BETWEEN rows — the week
-	 * card's own header provides the top edge. */
-	.swim-row {
+	/* The swim list: plain layout container (no card of its own) — each swim is
+	 * its own SwimRow card on the page background. */
+	.swim-list {
 		display: flex;
 		flex-direction: column;
-		gap: 0.875rem;
-		padding-top: 1.25rem;
-	}
-
-	.swim-row + .swim-row {
-		border-top: 1px solid var(--color-border);
-	}
-
-	.swim-header {
-		display: flex;
-		gap: 0.875rem;
-		align-items: center;
-	}
-
-	.date-block {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		width: 3.5rem;
-		height: 3.5rem;
-		flex-shrink: 0;
-		background-color: var(--color-brand-soft);
-		border: 1px solid var(--color-border);
-		border-radius: 0.5rem;
-	}
-
-	.date-month {
-		font-size: 0.625rem;
-		font-weight: 700;
-		letter-spacing: 0.08em;
-		color: var(--color-brand);
-		line-height: 1;
-	}
-
-	.date-day {
-		font-size: 1.25rem;
-		font-weight: 700;
-		color: var(--color-ink);
-		line-height: 1.2;
-		font-variant-numeric: tabular-nums;
-	}
-
-	.swim-heading-text {
-		display: flex;
-		flex-direction: column;
-		gap: 0.1rem;
-		min-width: 0;
-	}
-
-	.swim-title {
-		margin: 0;
-		font-size: 1.0625rem;
-		font-weight: 700;
-		color: var(--color-ink);
-		letter-spacing: -0.01em;
-	}
-
-	.swim-time {
-		margin: 0;
-		font-size: 0.875rem;
-		color: var(--color-muted);
-	}
-
-	/*
-	 * Responsive lane grid: one column on mobile (Req 9.1/9.3 — no horizontal
-	 * scroll), filling to 2–3 columns as width allows. `auto-fit` + a minmax
-	 * track width keeps each lane card comfortably wide before wrapping.
-	 */
-	.lane-grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
 		gap: 0.875rem;
 	}
 

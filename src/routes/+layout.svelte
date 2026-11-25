@@ -29,7 +29,7 @@
 <header class="app-header">
 	<div class="app-header-inner">
 		<a class="app-logo" href="/" aria-label="UCL Swimming — home">
-			<img src={logo} alt="" class="app-logo-img" width="28" height="28" />
+			<img src={logo} alt="" class="app-logo-img" />
 		</a>
 		{#if data.session}
 			<nav class="app-nav" aria-label="Account">
@@ -77,20 +77,22 @@
 		gap: 0.75rem;
 	}
 
-	/* Top-left brand mark: the club logo as a small square icon linking home.
-	 * 44px touch target (Req 9.2), theme tokens only (Req 10.3). */
+	/* Top-left brand mark: the club logo as a square icon linking home.
+	 * 44px touch target (Req 9.2), theme tokens only (Req 10.3). The image
+	 * fills the whole anchor, so the visible logo matches the tap area. */
 	.app-logo {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		min-height: 44px;
-		min-width: 44px;
+		height: 2.75rem; /* 44px */
+		width: 2.75rem;
+		flex-shrink: 0;
 	}
 
 	.app-logo-img {
 		display: block;
-		width: 1.75rem;
-		height: 1.75rem;
+		width: 100%;
+		height: 100%;
 		border-radius: 0.5rem;
 		border: 1px solid var(--color-header-border);
 		background-color: var(--color-surface);
