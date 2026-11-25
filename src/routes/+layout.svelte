@@ -3,6 +3,7 @@
 	import favicon from '#lib/assets/fblogo.png';
 	import logo from '#lib/assets/fblogo.png';
 	import { enhance } from '$app/forms';
+	import { activeTheme } from '#lib/theme/season.js';
 	import type { LayoutProps } from './$types';
 
 	// `data.session` is provided by +layout.server.ts (Task 22, Req 12.5). It is
@@ -28,6 +29,14 @@
 			timeZone: 'GMT'
 		})
 	);
+
+	// Apply the active seasonal theme as data-theme on <html>; the palettes
+	// live in themes.css. null = default look (see src/lib/theme/season.ts).
+	$effect(() => {
+		const root = document.documentElement;
+		if (activeTheme) root.dataset.theme = activeTheme;
+		else delete root.dataset.theme;
+	});
 </script>
 
 <svelte:head>

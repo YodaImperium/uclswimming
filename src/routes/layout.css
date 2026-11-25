@@ -2,6 +2,8 @@
 @import "tw-animate-css";
 @import "shadcn-svelte/tailwind.css";
 @import "@fontsource-variable/inter";
+/* Seasonal palettes live in their own file: static/themes.css, linked from
+ * app.html and keyed off data-theme on <html> (see src/lib/theme/season.ts). */
 /*
  ---break---
  */

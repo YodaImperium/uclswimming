@@ -27,6 +27,7 @@ import {
 	adminGateDecision,
 	loginRedirectLocation
 } from './lib/server/auth';
+import { activeTheme } from './lib/theme/season.js';
 
 export const handle: Handle = async ({ event, resolve }) => {
 	// Resolve the session once per request for every downstream load/action.
@@ -45,5 +46,14 @@ export const handle: Handle = async ({ event, resolve }) => {
 		error(403, 'You do not have permission to access this page.');
 	}
 
-	return resolve(event);
+	// Apply the active seasonal theme to the server-rendered <html> tag, so the
+	// FIRST paint already uses the theme's tokens — otherwise the default theme
+	// flashes until the client-side effect in +layout.svelte runs after hydration.
+	// Reads the same flag (src/lib/theme/season.ts) — no duplicated value here.
+	return resolve(event, {
+		transformPageChunk: ({ html }) =>
+			activeTheme
+				? html.replace('<html lang="en">', `<html lang="en" data-theme="${activeTheme}">`)
+				: html
+	});
 };
