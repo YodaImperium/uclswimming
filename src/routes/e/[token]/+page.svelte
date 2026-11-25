@@ -18,6 +18,8 @@
 	import type { ActionData, PageData } from './$types';
 	import LaneCard from '#lib/components/LaneCard.svelte';
 	import Toast from '#lib/components/Toast.svelte';
+	import HalftoneReveal from '#lib/components/HalftoneReveal.svelte';
+	import coverSrc from '#lib/assets/fblogo.png?url';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -172,7 +174,26 @@
 	     stays on top and the info below it. -->
 	<div class="top-split">
 		<div class="cover">
-			<enhanced:img src="#lib/assets/fblogo.png" alt="Swimming pool lanes at sunset" class="cover-img"/>
+			<!-- Halftone-printed cover: dots swell into the real photo around the
+			     pointer; ink/paper come from the theme tokens. Square at all sizes. -->
+			<HalftoneReveal
+				src={coverSrc}
+				mode="mono"
+				shape="dot"
+				cellSize={5}
+				angle={45}
+				inkColor="var(--color-brand-hover)"
+				paperColor="var(--color-surface)"
+				revealRadius={80}
+				softness={0.6}
+				linger={1.2}
+				wander={false}
+				clickBurst
+				intro
+				reverse
+				role="img"
+				aria-label="UCL Swimming club logo printed as a halftone dot screen"
+			/>
 		</div>
 
 		<header class="event-hero">
@@ -294,21 +315,16 @@
 		gap: 1.5rem;
 	}
 
-	/* Luma-style cover image at the top of the sign-up page. */
+	/* Luma-style cover at the top of the sign-up page. The halftone canvas fills
+	 * it; the box itself stays square at every size. */
 	.cover {
 		width: 100%;
+		aspect-ratio: 1 / 1;
 		border-radius: 0.5rem;
 		overflow: hidden;
 		border: 1px solid var(--color-border);
 		box-shadow: var(--shadow-card);
-	}
-
-	.cover-img {
-		display: block;
-		width: 100%;
-		height: auto;
-		aspect-ratio: 1 / 1;
-		object-fit: cover;
+		background-color: var(--color-surface);
 	}
 
 	/* The cover stays square at every size; on medium screens cap its width

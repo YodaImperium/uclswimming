@@ -117,9 +117,9 @@ export const theme: Theme = {
 	colorNavText: '#4a4a4a', // slate nav links
 	colorNavTextHover: '#1f1f1f', // ink on nav hover
 	colorHeaderCtaText: '#ffffff', // white text on dark CTA
-	colorBrand: '#0b5d8a', // club primary (deep pool blue)
-	colorBrandHover: '#094a6e', // brand hover/pressed
-	colorBrandSoft: '#e3eef5', // brand tint for pills/badges
+	colorBrand: '#2d214f', // club primary (deep purple)
+	colorBrandHover: '#714dc1', // brand hover/pressed
+	colorBrandSoft: '#e9d8fe', // brand tint for pills/badges
 	colorOnBrand: '#ffffff', // text on filled brand
 	colorBorder: '#e6eaed', // hairline borders
 	colorMuted: '#5b6b73', // muted text
