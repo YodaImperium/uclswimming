@@ -20,6 +20,8 @@
 	import LaneCard from '#lib/components/LaneCard.svelte';
 	import Toast from '#lib/components/Toast.svelte';
 	import Toaster from '#lib/components/ui/sonner/sonner.svelte';
+	import ToggleGroup from '#lib/components/ui/toggle-group/toggle-group.svelte';
+	import ToggleGroupItem from '#lib/components/ui/toggle-group/toggle-group-item.svelte';
 	import HalftoneReveal from '#lib/components/HalftoneReveal.svelte';
 	import coverSrc from '#lib/assets/fblogo.png?url';
 
@@ -195,6 +197,44 @@
 			`${a.swimDate}T${a.swimTime}`.localeCompare(`${b.swimDate}T${b.swimTime}`)
 		)
 	);
+
+	// --- Lane filter (mobile: lanes of a swim stack, not side by side) ------
+
+	/**
+	 * Distinct lane names across the whole week, sorted naturally so "Lane 2"
+	 * comes before "Lane 10". The filter offers one radio per lane type
+	 * automatically — whatever lanes this week has, they all appear.
+	 */
+	const laneNames = $derived(
+		[...new Set(data.swims.flatMap((s) => s.lanes.map((l) => l.name)))].sort((a, b) =>
+			a.localeCompare(b, undefined, { numeric: true })
+		)
+	);
+
+	/** Selected lane filter; 'all' (the default) shows every lane. */
+	let laneFilter = $state('all');
+
+	/**
+	 * Pill styling for one lane-filter option: brand-filled when selected
+	 * (bits-ui single-select sets data-state="on" / aria-checked), soft brand
+	 * tint on hover otherwise, and a 44px touch target (Req 9.2).
+	 */
+	const laneFilterItemClass =
+		'rounded-full min-h-11 px-4 text-sm hover:bg-brand-soft data-[state=on]:bg-brand data-[state=on]:hover:bg-brand-hover data-[state=on]:text-on-brand data-[state=on]:hover:text-on-brand data-[state=on]:border-brand aria-pressed:bg-brand aria-pressed:text-on-brand aria-pressed:border-brand';
+
+	/**
+	 * The swims as displayed under the current lane filter. With a specific
+	 * lane selected, each swim keeps only its lanes of that name and swims
+	 * without one drop out, so on mobile the member scrolls only the lane
+	 * type they are interested in. 'all' leaves the week untouched.
+	 */
+	const visibleSwims = $derived(
+		laneFilter === 'all'
+			? sortedSwims
+			: sortedSwims
+					.map((s) => ({ ...s, lanes: s.lanes.filter((l) => l.name === laneFilter) }))
+					.filter((s) => s.lanes.length > 0)
+	);
 </script>
 
 <svelte:head>
@@ -270,11 +310,43 @@
 		{/if}
 	{/if}
 
-	<!-- The week, one row per swim (chronological) -->
-	{#if sortedSwims.length === 0}
+	<!-- Lane filter: on mobile the lanes of each swim stack in a single column
+	     instead of sitting side by side, so a single-select pill menu lets the
+	     member focus on the one lane type they are interested in (items expose
+	     role="radio" + aria-checked, so it stays a real radio group for AT).
+	     Options are derived from the lane names present in this week — every
+	     lane type is offered automatically — and the default is "All lanes".
+	     Hidden when the week has only a single lane type, where filtering would
+	     be a no-op. -->
+	{#if laneNames.length > 1}
+		<div class="lane-filter">
+			<span class="lane-filter-label" id="lane-filter-label">Show lane</span>
+			<ToggleGroup
+				type="single"
+				variant="outline"
+				spacing={2}
+				value={laneFilter}
+				onValueChange={(v) => {
+					// bits-ui single-select emits "" when the active pill is clicked
+					// again; treat that as "back to all lanes", never as no selection.
+					laneFilter = v === '' ? 'all' : v;
+				}}
+				class="w-full flex-wrap"
+				aria-labelledby="lane-filter-label"
+			>
+				<ToggleGroupItem value="all" class={laneFilterItemClass}>All lanes</ToggleGroupItem>
+				{#each laneNames as name (name)}
+					<ToggleGroupItem value={name} class={laneFilterItemClass}>{name}</ToggleGroupItem>
+				{/each}
+			</ToggleGroup>
+		</div>
+	{/if}
+
+	<!-- The week, one row per swim (chronological), under the lane filter -->
+	{#if visibleSwims.length === 0}
 		<p class="empty-state">No swims have been scheduled for this week yet.</p>
 	{:else}
-		{#each sortedSwims as swim (swim.swimId)}
+		{#each visibleSwims as swim (swim.swimId)}
 			<section class="swim-row" aria-labelledby={`swim-${swim.swimId}`}>
 				<div class="swim-header">
 					<div class="date-block" aria-hidden="true">
@@ -469,6 +541,20 @@
 	.btn-primary:focus-visible {
 		outline: 2px solid var(--color-brand);
 		outline-offset: 2px;
+	}
+
+	/* Lane filter above the week: label + wrapping pill options. The pills
+	 * themselves clear the 44px touch target (Req 9.2) via min-h-11. */
+	.lane-filter {
+		display: flex;
+		flex-direction: column;
+		gap: 0.375rem;
+	}
+
+	.lane-filter-label {
+		font-size: 0.875rem;
+		font-weight: 600;
+		color: var(--color-muted);
 	}
 
 	/* One swim row: a date-block + title header, then its lanes in a grid. */

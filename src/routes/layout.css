@@ -130,7 +130,9 @@
 
 	--color-chart-1: var(--chart-1);
 
-	--color-ring: var(--ring);
+	/* shadcn component accents (e.g. radio-group) alias the club brand, so
+	 * shadcn primitives pick up the re-skinnable palette automatically. */
+	--color-ring: var(--color-brand);
 
 	--color-input: var(--input);
 
@@ -144,9 +146,9 @@
 
 	--color-secondary: var(--secondary);
 
-	--color-primary-foreground: var(--primary-foreground);
+	--color-primary-foreground: var(--color-on-brand);
 
-	--color-primary: var(--primary);
+	--color-primary: var(--color-brand);
 
 	--color-popover-foreground: var(--popover-foreground);
 
