@@ -18,6 +18,7 @@
 	import type { ActionData, PageData } from './$types';
 	import { toast } from 'svelte-sonner';
 	import LaneCard from '#lib/components/LaneCard.svelte';
+	import WeekSection from '#lib/components/WeekSection.svelte';
 	import Toast from '#lib/components/Toast.svelte';
 	import Toaster from '#lib/components/ui/sonner/sonner.svelte';
 	import ToggleGroup from '#lib/components/ui/toggle-group/toggle-group.svelte';
@@ -176,6 +177,38 @@
 		};
 	}
 
+	/** "YYYY-MM-DD" -> "3 Nov 2025" (UTC, matching the date-block convention). */
+	function formatDayMonthYear(ymd: string): string {
+		const d = new Date(`${ymd}T00:00:00Z`);
+		if (isNaN(d.getTime())) return ymd;
+		return d.toLocaleDateString('en', {
+			day: 'numeric',
+			month: 'short',
+			year: 'numeric',
+			timeZone: 'UTC'
+		});
+	}
+
+	/**
+	 * Compact label for a week's date range (first..last swim day): a single day
+	 * stays "3 Nov 2025"; days in the same month collapse to "3 – 5 Nov 2025";
+	 * otherwise "30 Nov 2025 – 2 Dec 2025". Used as the WeekSection title so the
+	 * grouped swim rows read as one week.
+	 */
+	function weekLabel(first: string, last: string): string {
+		if (!last || first === last) return formatDayMonthYear(first);
+		const d1 = new Date(`${first}T00:00:00Z`);
+		const d2 = new Date(`${last}T00:00:00Z`);
+		if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return `${first} – ${last}`;
+		const sameMonth =
+			d1.getUTCFullYear() === d2.getUTCFullYear() && d1.getUTCMonth() === d2.getUTCMonth();
+		if (sameMonth) {
+			const month = d1.toLocaleDateString('en', { month: 'short', timeZone: 'UTC' });
+			return `${d1.getUTCDate()} – ${d2.getUTCDate()} ${month} ${d1.getUTCFullYear()}`;
+		}
+		return `${formatDayMonthYear(first)} – ${formatDayMonthYear(last)}`;
+	}
+
 	/** Totals across the whole week for the hero summary. */
 	const totalSignedUp = $derived(
 		data.swims.reduce(
@@ -234,6 +267,20 @@
 			: sortedSwims
 					.map((s) => ({ ...s, lanes: s.lanes.filter((l) => l.name === laneFilter) }))
 					.filter((s) => s.lanes.length > 0)
+	);
+
+	/**
+	 * Week card header: the week's date range (first..last swim day) and swim
+	 * count — computed over the WHOLE week, not the lane-filtered view, so the
+	 * grouping label always describes everything inside the card.
+	 */
+	const weekTitle = $derived(
+		sortedSwims.length === 0
+			? ''
+			: weekLabel(sortedSwims[0].swimDate, sortedSwims[sortedSwims.length - 1].swimDate)
+	);
+	const weekSubtitle = $derived(
+		`${sortedSwims.length} ${sortedSwims.length === 1 ? 'swim' : 'swims'} this week`
 	);
 </script>
 
@@ -320,7 +367,6 @@
 	     be a no-op. -->
 	{#if laneNames.length > 1}
 		<div class="lane-filter">
-			<span class="lane-filter-label" id="lane-filter-label">Show lane</span>
 			<ToggleGroup
 				type="single"
 				variant="outline"
@@ -342,46 +388,49 @@
 		</div>
 	{/if}
 
-	<!-- The week, one row per swim (chronological), under the lane filter -->
+	<!-- The week as one grouped card (WeekSection), one row per swim
+	     (chronological) inside it, under the lane filter -->
 	{#if visibleSwims.length === 0}
 		<p class="empty-state">No swims have been scheduled for this week yet.</p>
 	{:else}
-		{#each visibleSwims as swim (swim.swimId)}
-			<section class="swim-row" aria-labelledby={`swim-${swim.swimId}`}>
-				<div class="swim-header">
-					<div class="date-block" aria-hidden="true">
-						<span class="date-month">{dateBlock(swim.swimDate).month}</span>
-						<span class="date-day">{dateBlock(swim.swimDate).day}</span>
+		<WeekSection title={weekTitle} subtitle={weekSubtitle}>
+			{#each visibleSwims as swim (swim.swimId)}
+				<section class="swim-row" aria-labelledby={`swim-${swim.swimId}`}>
+					<div class="swim-header">
+						<div class="date-block" aria-hidden="true">
+							<span class="date-month">{dateBlock(swim.swimDate).month}</span>
+							<span class="date-day">{dateBlock(swim.swimDate).day}</span>
+						</div>
+						<div class="swim-heading-text">
+							<h2 id={`swim-${swim.swimId}`} class="swim-title">{formatDate(swim.swimDate)}</h2>
+							<p class="swim-time">{formatTime(swim.swimTime)}</p>
+						</div>
 					</div>
-					<div class="swim-heading-text">
-						<h2 id={`swim-${swim.swimId}`} class="swim-title">{formatDate(swim.swimDate)}</h2>
-						<p class="swim-time">{formatTime(swim.swimTime)}</p>
-					</div>
-				</div>
 
-				<div class="lane-grid">
-					{#each swim.lanes as lane (lane.laneId)}
-						{@const myLaneId =
-							effectiveMyClaims.find((c) => c.swimId === swim.swimId)?.laneId ?? null}
-						<LaneCard
-							{lane}
-							swimId={swim.swimId}
-							disabled={anyPending || claimedSwimId === swim.swimId}
-							onbusy={(busy) => {
-								anyPending = busy;
-							}}
-							signedUpLaneId={myLaneId}
-							errorMessage={erroredSwimId === swim.swimId &&
-							erroredLaneId === lane.laneId &&
-							form &&
-							'message' in form
-								? String(form.message)
-								: null}
-						/>
-					{/each}
-				</div>
-			</section>
-		{/each}
+					<div class="lane-grid">
+						{#each swim.lanes as lane (lane.laneId)}
+							{@const myLaneId =
+								effectiveMyClaims.find((c) => c.swimId === swim.swimId)?.laneId ?? null}
+							<LaneCard
+								{lane}
+								swimId={swim.swimId}
+								disabled={anyPending || claimedSwimId === swim.swimId}
+								onbusy={(busy) => {
+									anyPending = busy;
+								}}
+								signedUpLaneId={myLaneId}
+								errorMessage={erroredSwimId === swim.swimId &&
+									erroredLaneId === lane.laneId &&
+									form &&
+									'message' in form
+									? String(form.message)
+									: null}
+							/>
+						{/each}
+					</div>
+				</section>
+			{/each}
+		</WeekSection>
 	{/if}
 </main>
 
@@ -549,21 +598,21 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.375rem;
+		align-self: center;
 	}
 
-	.lane-filter-label {
-		font-size: 0.875rem;
-		font-weight: 600;
-		color: var(--color-muted);
-	}
-
-	/* One swim row: a date-block + title header, then its lanes in a grid. */
+	/* One swim row inside the week card: a date-block + title header, then its
+	 * lanes in a grid. The hairline divider only sits BETWEEN rows — the week
+	 * card's own header provides the top edge. */
 	.swim-row {
 		display: flex;
 		flex-direction: column;
 		gap: 0.875rem;
-		border-top: 1px solid var(--color-border);
 		padding-top: 1.25rem;
+	}
+
+	.swim-row + .swim-row {
+		border-top: 1px solid var(--color-border);
 	}
 
 	.swim-header {
