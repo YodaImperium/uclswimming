@@ -16,6 +16,7 @@
 -->
 <script lang="ts">
 	import type { ActionData, PageData } from './$types';
+	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import SwimRow, { type SwimLocation } from '#lib/components/SwimRow.svelte';
 	import Toast from '#lib/components/Toast.svelte';
@@ -23,10 +24,15 @@
 	import ToggleGroup from '#lib/components/ui/toggle-group/toggle-group.svelte';
 	import ToggleGroupItem from '#lib/components/ui/toggle-group/toggle-group-item.svelte';
 	import Badge from '#lib/components/ui/badge/badge.svelte';
-	import IconCalendarWeek from '@tabler/icons-svelte/icons/calendar-week';
+	import InputGroup from '#lib/components/ui/input-group/input-group.svelte';
+	import InputGroupInput from '#lib/components/ui/input-group/input-group-input.svelte';
+	import InputGroupAddon from '#lib/components/ui/input-group/input-group-addon.svelte';
+	import InputGroupButton from '#lib/components/ui/input-group/input-group-button.svelte';
 	import IconPool from '@tabler/icons-svelte/icons/pool';
 	import IconUsers from '@tabler/icons-svelte/icons/users';
 	import IconClock from '@tabler/icons-svelte/icons/clock';
+	import IconCopy from '@tabler/icons-svelte/icons/copy';
+	import { page } from '$app/state';
 	import HalftoneReveal from '#lib/components/HalftoneReveal.svelte';
 	import coverSrc from '#lib/assets/uclchristmas.jpg?url';
 
@@ -176,6 +182,70 @@
 		}
 	});
 
+	// --- Scroll restoration across the auth round-trip -----------------------
+	//
+	// Claiming a spot without a session sends the member through
+	// /auth/login ?returnTo=/e/{token} and back — a FULL page load, so the
+	// browser lands at the top and the member loses their place among the
+	// lanes. Remember this page's scroll offset while it is on screen and
+	// restore it after hydration when the page loads again.
+
+	onMount(() => {
+		const key = `scroll:${window.location.pathname}`;
+		const read = () => {
+			try {
+				return sessionStorage.getItem(key);
+			} catch {
+				return null;
+			}
+		};
+		const saved = read();
+		if (saved !== null) {
+			try {
+				sessionStorage.removeItem(key);
+			} catch {
+				// ignore
+			}
+			const y = Number(saved);
+			if (!isNaN(y) && y > 0) {
+				// Wait two frames so the server-rendered content has its final height.
+				requestAnimationFrame(() =>
+					requestAnimationFrame(() => window.scrollTo(0, y))
+				);
+			}
+		}
+		const onScroll = () => {
+			try {
+				sessionStorage.setItem(key, String(window.scrollY));
+			} catch {
+				// storage unavailable (private mode) — scroll restore just won't happen
+			}
+		};
+		window.addEventListener('scroll', onScroll, { passive: true });
+		return () => window.removeEventListener('scroll', onScroll);
+	});
+
+	// --- Share the event: truncated link + copy button -----------------------
+
+	/** The full sign-up link of this page (SSR-safe via $app/state). */
+	const shareUrl = $derived(page.url.href);
+
+	/** Shortened link shown in the share bar, e.g. "host/e/ab12cd34…". */
+	const shareUrlShort = $derived.by(() => {
+		const u = new URL(page.url.href);
+		return `${u.host}/e/${data.token.slice(0, 8)}…`;
+	});
+
+	/** Copy the full sign-up link to the clipboard (with a toast). */
+	async function copyShareLink() {
+		try {
+			await navigator.clipboard.writeText(shareUrl);
+			toast.success('Link copied', { description: 'The sign-up link is on your clipboard.' });
+		} catch {
+			toast.error('Could not copy the link', { description: shareUrl });
+		}
+	}
+
 	// --- Formatting --------------------------------------------------------
 
 	/** Date -> "Mon 5 Jan" (UTC) — the compact day label used in week ranges. */
@@ -263,13 +333,13 @@
 	const laneFilterItemClass =
 		'rounded-full min-h-11 px-4 text-sm hover:bg-brand-soft data-[state=on]:bg-brand data-[state=on]:hover:bg-brand-hover data-[state=on]:text-on-brand data-[state=on]:hover:text-on-brand data-[state=on]:border-brand aria-pressed:bg-brand aria-pressed:text-on-brand aria-pressed:border-brand';
 
-	// --- Hero meta badges (shadcn Badge, themed via utilities) ---------------
+	// --- Hero badges (shadcn Badge, themed via utilities) --------------------
 	//
 	// The lyra badge base is small and square (h-5, rounded-none); these
 	// overrides turn it into a roomier pill. `default` variant is brand-filled
 	// (--color-primary aliases the brand token), `outline` is the neutral one.
 
-	/** Neutral outline badge for the plain week facts (range, swims, spots). */
+	/** Neutral outline badge for the week facts (swims, spots taken). */
 	const metaBadgeClass = 'rounded-full h-auto px-2.5 py-1 gap-1.5 text-muted';
 	/** Brand-filled badge for the sign-up status (open / countdown). */
 	const statusBadgeClass = 'rounded-full h-auto px-3 py-1 font-semibold gap-1.5 tabular-nums';
@@ -350,49 +420,54 @@
 		<header class="event-hero">
 			<div class="event-info">
 			<h1 class="event-title">Fitness Squad Sessions</h1>
-			<!-- Meta row next to the cover: each fact is a shadcn Badge — the whole
-			     calendar week (Mon–Sun), swim count, spots taken — plus the sign-up
-			     status badge (open / live countdown) and the signed-in badge. -->
-			<ul class="event-meta" aria-label="This week’s details">
-				<li>
-					<Badge variant="outline" class={metaBadgeClass}>
-						<IconCalendarWeek aria-hidden="true" />{weekRangeLabel}
+			<!-- The week range stays plain text; the facts are badges below it. -->
+			<p class="event-meta">{weekRangeLabel}</p>
+			<div class="meta-badges">
+				<Badge variant="outline" class={metaBadgeClass}>
+					<IconPool aria-hidden="true" />
+					{sortedSwims.length}
+					{sortedSwims.length === 1 ? 'swim' : 'swims'}
+				</Badge>
+				<Badge variant="outline" class={metaBadgeClass}>
+					<IconUsers aria-hidden="true" />
+					{totalSignedUp} of {totalSpots} spots taken
+				</Badge>
+				{#if signupsOpen}
+					<Badge class="{statusBadgeClass} {openBadgeClass}">Sign-ups open now</Badge>
+				{:else}
+					<Badge class={statusBadgeClass} role="timer" aria-label="Time until sign-ups open">
+						<IconClock aria-hidden="true" />Sign-ups open in {releaseCountdown}
 					</Badge>
-				</li>
-				<li>
-					<Badge variant="outline" class={metaBadgeClass}>
-						<IconPool aria-hidden="true" />
-						{sortedSwims.length}
-						{sortedSwims.length === 1 ? 'swim' : 'swims'}
-					</Badge>
-				</li>
-				<li>
-					<Badge variant="outline" class={metaBadgeClass}>
-						<IconUsers aria-hidden="true" />
-						{totalSignedUp} of {totalSpots} spots taken
-					</Badge>
-				</li>
-				<li>
-					{#if signupsOpen}
-						<Badge class="{statusBadgeClass} {openBadgeClass}">Sign-ups open now</Badge>
-					{:else}
-						<Badge class={statusBadgeClass} role="timer" aria-label="Time until sign-ups open">
-							<IconClock aria-hidden="true" />Sign-ups open in {releaseCountdown}
-						</Badge>
-					{/if}
-				</li>
-				{#if signedIn}
-					<li>
-						<Badge
-							variant="outline"
-							class="{metaBadgeClass} {signedInBadgeClass}"
-							aria-live="polite"
-						>
-							Signed in as <strong>{signedIn.displayName}</strong>
-						</Badge>
-					</li>
 				{/if}
-			</ul>
+				{#if signedIn}
+					<Badge class="{statusBadgeClass} {signedInBadgeClass}" aria-live="polite">
+						Signed in as <strong>{signedIn.displayName}</strong>
+					</Badge>
+				{/if}
+			</div>
+			<!-- Share the event: truncated link with a copy button on the right. -->
+			<InputGroup
+				class="rounded-full h-10 border-border bg-surface mt-3 max-w-[22rem] md:max-w-[26rem]"
+			>
+				<InputGroupInput
+					readonly
+					value={shareUrlShort}
+					aria-label="Sign-up link"
+					class="text-muted"
+					onclick={(e) => e.currentTarget.select()}
+				/>
+				<InputGroupAddon align="inline-end">
+					<InputGroupButton
+						size="icon-sm"
+						variant="ghost"
+						class="rounded-full"
+						onclick={copyShareLink}
+						aria-label="Copy sign-up link"
+					>
+						<IconCopy aria-hidden="true" />
+					</InputGroupButton>
+				</InputGroupAddon>
+			</InputGroup>
 			</div>
 		</header>
 	</div>
@@ -579,20 +654,25 @@
 		line-height: 1.15;
 	}
 
-	/* Meta row: a wrapping list of shadcn Badges (styled via the utility class
-	 * consts in the script, since scoped CSS cannot reach into the Badge). */
+	/* Week range as plain muted text (the whole calendar week, Mon–Sun). */
 	.event-meta {
-		list-style: none;
 		margin: 0.25rem 0 0;
-		padding: 0;
+		font-size: 0.9375rem;
+		color: var(--color-muted);
+	}
+
+	/* Badge row: week facts (swims, spots) + status / signed-in. Styled via
+	 * the utility class consts in the script since scoped CSS cannot reach
+	 * into Badge. */
+	.meta-badges {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.5rem;
+		margin-top: 0.625rem;
 	}
 
-	.event-meta li {
-		display: flex;
-	}
+	/* The share bar itself (truncated sign-up link + copy button) is a shadcn
+	 * input-group, styled entirely via utility classes in the markup. */
 
 	/* Countdown inside the "spot reserved" toast. */
 	.countdown {
