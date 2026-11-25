@@ -1,4 +1,11 @@
 @import 'tailwindcss';
+@import "tw-animate-css";
+@import "shadcn-svelte/tailwind.css";
+@import "@fontsource-variable/inter";
+/*
+ ---break---
+ */
+@custom-variant dark (&:is(.dark *));
 @plugin '@tailwindcss/forms';
 @plugin '@tailwindcss/typography';
 
@@ -19,15 +26,16 @@
  */
 
 @theme {
-	--color-background: #eaf6fb; /* pale aqua */
+	--color-background: #f4f9fb; /* near-white with an aqua hint */
 	--color-surface: #ffffff; /* primary surface */
 	--color-accent: #0097b2; /* teal / cyan accent */
 	--color-text: #06323d; /* deep water text */
 	--color-accent-alt: #2a6f97; /* secondary blue */
 	--color-danger: #c1452b; /* coral / danger */
-	/* Faint grid-line tint for the page-background grid overlay. A low-alpha
-	 * form of the teal accent so the grid stays theme-driven (Req 10.1/10.3). */
-	--color-grid-line: rgba(0, 151, 178, 0.06);
+	/* Faint grid-line tint for the page-background grid overlay: a low-alpha
+	 * form of the brand colour (derived, so re-skinning --color-brand re-tints
+	 * the grid automatically). Req 10.1/10.3. */
+	--color-grid-line: color-mix(in srgb, var(--color-brand) 7%, transparent);
 
 	/*
 	 * Mistral-style header tokens. Inspired by the mistral.ai top navigation:
@@ -43,6 +51,32 @@
 	--color-nav-text: #4a4a4a; /* slate, nav links */
 	--color-nav-text-hover: #1f1f1f; /* ink on hover */
 	--color-header-cta-text: #ffffff; /* on-dark, text on ink button */
+
+	/*
+	 * Semantic brand tokens — the small re-skinnable set. To fit the club
+	 * palette, edit ONLY these (and optionally --color-background) in this
+	 * @theme block and the mirror in src/lib/theme/tokens.ts; every component
+	 * then picks the new palette up without markup changes (Req 10.4).
+	 *
+	 * Defaults are a deep pool blue that harmonizes with the pale aqua page
+	 * background: brand = primary interactive colour, brand-hover = pressed/
+	 * hover, brand-soft = tinted surface for pills/badges, on-brand = text
+	 * sitting on a filled brand surface.
+	 */
+	--color-brand: #2d214f; /* club primary — CTAs, key accents */
+	--color-brand-hover: #714dc1; /* brand, hover/pressed state */
+	--color-brand-soft: #e9d8fe; /* brand tint — pills, badges, highlights */
+	--color-on-brand: #ffffff; /* text on a filled brand surface */
+	/* Semantic neutrals (separate from the header-specific names above). */
+	--color-border: #e6eaed; /* hairline borders on cards, dialogs, toasts */
+	--color-muted: #5b6b73; /* secondary / muted text */
+	/* Semantic status colours for toasts, errors, badges. */
+	--color-success: #157f3d;
+	--color-warning: #b45309;
+	/* Elevation scale. */
+	--shadow-card: 0 1px 2px rgb(0 0 0 / 0.05);
+	--shadow-pop: 0 16px 48px rgb(0 0 0 / 0.18);
+	--shadow-toast: 0 8px 24px rgb(0 0 0 / 0.12);
 
 	/*
 	 * Mistral sunset palette — the signature gradient stripe that closes every
@@ -67,6 +101,76 @@
 	--color-pixel-6: #fa520f;
 
 	--font-base: 'Inter', system-ui, sans-serif;
+
+	--font-sans: 'Inter Variable', sans-serif;
+
+	--color-sidebar-ring: var(--sidebar-ring);
+
+	--color-sidebar-border: var(--sidebar-border);
+
+	--color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+
+	--color-sidebar-accent: var(--sidebar-accent);
+
+	--color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+
+	--color-sidebar-primary: var(--sidebar-primary);
+
+	--color-sidebar-foreground: var(--sidebar-foreground);
+
+	--color-sidebar: var(--sidebar);
+
+	--color-chart-5: var(--chart-5);
+
+	--color-chart-4: var(--chart-4);
+
+	--color-chart-3: var(--chart-3);
+
+	--color-chart-2: var(--chart-2);
+
+	--color-chart-1: var(--chart-1);
+
+	--color-ring: var(--ring);
+
+	--color-input: var(--input);
+
+	--color-destructive: var(--destructive);
+
+	--color-accent-foreground: var(--accent-foreground);
+
+	--color-muted-foreground: var(--muted-foreground);
+
+	--color-secondary-foreground: var(--secondary-foreground);
+
+	--color-secondary: var(--secondary);
+
+	--color-primary-foreground: var(--primary-foreground);
+
+	--color-primary: var(--primary);
+
+	--color-popover-foreground: var(--popover-foreground);
+
+	--color-popover: var(--popover);
+
+	--color-card-foreground: var(--card-foreground);
+
+	--color-card: var(--card);
+
+	--color-foreground: var(--foreground);
+
+	--radius-sm: calc(var(--radius) * 0.6);
+
+	--radius-md: calc(var(--radius) * 0.8);
+
+	--radius-lg: var(--radius);
+
+	--radius-xl: calc(var(--radius) * 1.4);
+
+	--radius-2xl: calc(var(--radius) * 1.8);
+
+	--radius-3xl: calc(var(--radius) * 2.2);
+
+	--radius-4xl: calc(var(--radius) * 2.6);
 }
 
 /*
@@ -182,4 +286,91 @@ video {
 .app-header {
 	position: relative;
 	z-index: 1;
+}
+/*
+ ---break---
+ */
+:root {
+	--background: oklch(1 0 0);
+	--foreground: oklch(0.145 0 0);
+	--card: oklch(1 0 0);
+	--card-foreground: oklch(0.145 0 0);
+	--popover: oklch(1 0 0);
+	--popover-foreground: oklch(0.145 0 0);
+	--primary: oklch(0.841 0.238 128.85);
+	--primary-foreground: oklch(0.405 0.101 131.063);
+	--secondary: oklch(0.967 0.001 286.375);
+	--secondary-foreground: oklch(0.21 0.006 285.885);
+	--muted: oklch(0.97 0 0);
+	--muted-foreground: oklch(0.556 0 0);
+	--accent: oklch(0.97 0 0);
+	--accent-foreground: oklch(0.205 0 0);
+	--destructive: oklch(0.577 0.245 27.325);
+	--border: oklch(0.922 0 0);
+	--input: oklch(0.922 0 0);
+	--ring: oklch(0.708 0 0);
+	--chart-1: oklch(0.897 0.196 126.665);
+	--chart-2: oklch(0.768 0.233 130.85);
+	--chart-3: oklch(0.648 0.2 131.684);
+	--chart-4: oklch(0.532 0.157 131.589);
+	--chart-5: oklch(0.453 0.124 130.933);
+	--radius: 0.625rem;
+	--sidebar: oklch(0.985 0 0);
+	--sidebar-foreground: oklch(0.145 0 0);
+	--sidebar-primary: oklch(0.648 0.2 131.684);
+	--sidebar-primary-foreground: oklch(0.986 0.031 120.757);
+	--sidebar-accent: oklch(0.97 0 0);
+	--sidebar-accent-foreground: oklch(0.205 0 0);
+	--sidebar-border: oklch(0.922 0 0);
+	--sidebar-ring: oklch(0.708 0 0);
+}
+/*
+ ---break---
+ */
+.dark {
+	--background: oklch(0.145 0 0);
+	--foreground: oklch(0.985 0 0);
+	--card: oklch(0.205 0 0);
+	--card-foreground: oklch(0.985 0 0);
+	--popover: oklch(0.205 0 0);
+	--popover-foreground: oklch(0.985 0 0);
+	--primary: oklch(0.768 0.233 130.85);
+	--primary-foreground: oklch(0.405 0.101 131.063);
+	--secondary: oklch(0.274 0.006 286.033);
+	--secondary-foreground: oklch(0.985 0 0);
+	--muted: oklch(0.269 0 0);
+	--muted-foreground: oklch(0.708 0 0);
+	--accent: oklch(0.269 0 0);
+	--accent-foreground: oklch(0.985 0 0);
+	--destructive: oklch(0.704 0.191 22.216);
+	--border: oklch(1 0 0 / 10%);
+	--input: oklch(1 0 0 / 15%);
+	--ring: oklch(0.556 0 0);
+	--chart-1: oklch(0.897 0.196 126.665);
+	--chart-2: oklch(0.768 0.233 130.85);
+	--chart-3: oklch(0.648 0.2 131.684);
+	--chart-4: oklch(0.532 0.157 131.589);
+	--chart-5: oklch(0.453 0.124 130.933);
+	--sidebar: oklch(0.205 0 0);
+	--sidebar-foreground: oklch(0.985 0 0);
+	--sidebar-primary: oklch(0.768 0.233 130.85);
+	--sidebar-primary-foreground: oklch(0.274 0.072 132.109);
+	--sidebar-accent: oklch(0.269 0 0);
+	--sidebar-accent-foreground: oklch(0.985 0 0);
+	--sidebar-border: oklch(1 0 0 / 10%);
+	--sidebar-ring: oklch(0.556 0 0);
+}
+/*
+ ---break---
+ */
+@layer base {
+	* {
+		@apply border-border outline-ring/50;
+	}
+	body {
+		@apply bg-background text-foreground;
+	}
+	html {
+		@apply font-sans;
+	}
 }

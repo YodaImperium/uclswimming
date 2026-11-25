@@ -186,13 +186,13 @@
 <style>
 	.lane-card {
 		background-color: var(--color-surface);
-		border: 1px solid var(--color-header-border);
-		border-radius: 0.75rem;
-		padding: 1.25rem;
+		border: 1px solid var(--color-border);
+		border-radius: 0.5rem;
+		padding: 1rem;
 		display: flex;
 		flex-direction: column;
-		gap: 0.875rem;
-		box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+		gap: 0.75rem;
+		box-shadow: var(--shadow-card);
 	}
 
 	.lane-full {
@@ -225,19 +225,19 @@
 		font-weight: 600;
 		padding: 0.2rem 0.6rem;
 		border-radius: 999px;
-		background-color: var(--color-mistral-cream);
-		color: var(--color-ink);
+		background-color: var(--color-brand-soft);
+		color: var(--color-brand);
 		white-space: nowrap;
 	}
 
 	.lane-pill.full {
-		background-color: var(--color-header-border);
-		color: var(--color-nav-text);
+		background-color: var(--color-border);
+		color: var(--color-muted);
 	}
 
 	.lane-pill.your-spot {
-		background-color: var(--color-mistral-primary);
-		color: var(--color-surface);
+		background-color: var(--color-brand);
+		color: var(--color-on-brand);
 		margin-left: 5px;
 	}
 
@@ -269,8 +269,8 @@
 		font-weight: 600;
 		text-transform: uppercase;
 		letter-spacing: 0.04em;
-		color: var(--color-nav-text);
-		background-color: var(--color-header-border);
+		color: var(--color-muted);
+		background-color: var(--color-border);
 		padding: 0.1rem 0.4rem;
 		border-radius: 0.25rem;
 	}
@@ -278,7 +278,7 @@
 	.attendee-empty {
 		margin: 0;
 		font-size: 0.8125rem;
-		color: var(--color-nav-text);
+		color: var(--color-muted);
 		font-style: italic;
 	}
 
@@ -304,8 +304,8 @@
 		height: 28px;
 		align-items: center;
 		justify-content: center;
-		background-color: var(--color-header-border);
-		color: var(--color-nav-text);
+		background-color: var(--color-border);
+		color: var(--color-muted);
 		font-size: 0.6875rem;
 		font-weight: 700;
 	}
@@ -319,7 +319,7 @@
 	 */
 	.all-dialog {
 		margin: auto;
-		border: 1px solid var(--color-header-border);
+		border: 1px solid var(--color-border);
 		border-radius: 0.5rem;
 		padding: 0;
 		width: min(92vw, 26rem);
@@ -329,7 +329,7 @@
 		flex-direction: column;
 		background-color: var(--color-surface);
 		color: var(--color-text);
-		box-shadow: 0 16px 48px rgb(0 0 0 / 0.18);
+		box-shadow: var(--shadow-pop);
 		animation: dialog-in 0.18s ease-out both;
 	}
 
@@ -366,7 +366,7 @@
 		gap: 0.75rem;
 		padding: 0.875rem 1.25rem;
 		background-color: var(--color-surface);
-		border-bottom: 1px solid var(--color-header-border);
+		border-bottom: 1px solid var(--color-border);
 	}
 
 	.all-dialog-title {
@@ -383,7 +383,7 @@
 		font-size: 1.25rem;
 		line-height: 1;
 		cursor: pointer;
-		color: var(--color-nav-text);
+		color: var(--color-muted);
 		min-height: 44px;
 		min-width: 44px;
 		margin: -0.5rem -0.5rem -0.5rem 0;
@@ -417,8 +417,8 @@
 		min-height: 48px;
 		border: none;
 		border-radius: 0;
-		background-color: var(--color-ink);
-		color: var(--color-header-cta-text);
+		background-color: var(--color-brand);
+		color: var(--color-on-brand);
 		font-family: inherit;
 		font-size: 0.9375rem;
 		font-weight: 500;
@@ -427,12 +427,12 @@
 	}
 
 	.claim-btn:hover:not(:disabled) {
-		background-color: var(--color-ink-hover);
+		background-color: var(--color-brand-hover);
 	}
 
 	.claim-btn:disabled {
-		background-color: var(--color-header-border);
-		color: var(--color-nav-text);
+		background-color: var(--color-border);
+		color: var(--color-muted);
 		cursor: not-allowed;
 	}
 
@@ -449,7 +449,7 @@
 	}
 
 	.claim-btn:focus-visible {
-		outline: 2px solid var(--color-ink);
+		outline: 2px solid var(--color-brand);
 		outline-offset: 2px;
 	}
 

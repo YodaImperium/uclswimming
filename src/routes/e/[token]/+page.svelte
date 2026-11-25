@@ -16,8 +16,12 @@
 -->
 <script lang="ts">
 	import type { ActionData, PageData } from './$types';
+	import { toast } from 'svelte-sonner';
 	import LaneCard from '#lib/components/LaneCard.svelte';
 	import Toast from '#lib/components/Toast.svelte';
+	import Toaster from '#lib/components/ui/sonner/sonner.svelte';
+	import HalftoneReveal from '#lib/components/HalftoneReveal.svelte';
+	import coverSrc from '#lib/assets/fblogo.png?url';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -112,6 +116,37 @@
 		return `${minutes}:${seconds.toString().padStart(2, '0')}`;
 	});
 
+	// --- Informational toasts (shadcn-svelte sonner) -------------------------
+	//
+	// Only the purely informational outcomes go through the sonner Toaster
+	// mounted below (bottom-left on desktop, full-width bottom on mobile).
+	// The login-flow toasts ("Spot reserved!" / "Reservation expired") keep the
+	// custom Toast component — they are sticky and carry the countdown and the
+	// sign-in link. Each action response replaces `form`, so comparing object
+	// identity fires exactly one toast per response.
+
+	let handledForm: ActionData | null = null;
+
+	$effect(() => {
+		if (!form || form === handledForm) return;
+		handledForm = form;
+
+		if (alreadyClaimed && 'message' in form) toast.error(String(form.message));
+		if (released) {
+			toast.success('Spot cancelled', {
+				description: 'Your spot has been released and is now available again.'
+			});
+		}
+		if (confirmed) {
+			toast.success("You're in!", {
+				description: 'Your spot is confirmed under your account.'
+			});
+		}
+		if ('message' in form && !claimed && form.error === 'not_open') {
+			toast.error(String(form.message));
+		}
+	});
+
 	// --- Formatting --------------------------------------------------------
 
 	function formatDate(ymd: string): string {
@@ -167,41 +202,56 @@
 </svelte:head>
 
 <main class="page">
-	<!-- Cover image (Luma-style event hero), hardcoded for now -->
-	<div class="cover">
-		<enhanced:img src="#lib/assets/fblogo.png" alt="Swimming pool lanes at sunset" class="cover-img"/>
-	</div>
+	<!-- Split hero: on wide screens the event info sits on the left and the
+	     square cover thumbnail on the right (Luma-style); on mobile the cover
+	     stays on top and the info below it. -->
+	<div class="top-split">
+		<div class="cover">
+			<!-- Halftone-printed cover: dots swell into the real photo around the
+			     pointer; ink/paper come from the theme tokens. Square at all sizes. -->
+			<HalftoneReveal
+				src={coverSrc}
+				mode="mono"
+				shape="dot"
+				cellSize={5}
+				angle={45}
+				inkColor="var(--color-brand-hover)"
+				paperColor="var(--color-surface)"
+				revealRadius={80}
+				softness={0.6}
+				linger={1.2}
+				wander={false}
+				clickBurst
+				intro
+				reverse
+				role="img"
+				aria-label="UCL Swimming club logo printed as a halftone dot screen"
+			/>
+		</div>
 
-	<!-- Week hero -->
-	<header class="event-hero">
-		<div class="event-info">
-			<h1 class="event-title">Fitness Squad</h1>
-			<p class="event-meta">Sign up for this week’s swims</p>
-			<p class="event-count">{totalSignedUp} of {totalSpots} spots taken this week</p>
+		<header class="event-hero">
+			<div class="event-info">
+			<h1 class="event-title">Fitness Squad Sessions</h1>
+			<p class="event-meta">
+				Sign up for this week’s swims · {totalSignedUp} of {totalSpots} spots taken
+			</p>
 			{#if signedIn}
 				<p class="signed-in" aria-live="polite">
 					Signed in as <strong>{signedIn.displayName}</strong>
 				</p>
 			{/if}
-		</div>
-	</header>
+			</div>
+		</header>
+	</div>
 
-	<!-- Status toasts (fly in, auto-dismiss; the reserved one stays until acted on) -->
-	{#if alreadyClaimed && form && 'message' in form}
-		<Toast variant="error" title={String(form.message)} role="alert" />
-	{/if}
+	<!-- Informational outcomes (cancelled / confirmed / plain errors) surface as
+	     sonner toasts — bottom-left on desktop, full-width bottom on mobile.
+	     Fired from the action result via the effect above. -->
+	<Toaster position="bottom-left" />
 
-	{#if released}
-		<Toast variant="success" title="Spot cancelled">
-			Your spot has been released and is now available again.
-		</Toast>
-	{/if}
-
-	{#if confirmed}
-		<Toast variant="success" title="You're in!">
-			Your spot is confirmed under your account.
-		</Toast>
-	{:else if claimed}
+	<!-- Login-flow toasts stay on the custom Toast component: sticky, with the
+	     countdown and the sign-in link (the reserved one stays until acted on). -->
+	{#if claimed && !confirmed}
 		{#if expired}
 			<Toast variant="error" title="Reservation expired" role="alert" duration={0}>
 				{EXPIRY_MESSAGE}
@@ -218,10 +268,6 @@
 				</a>
 			</Toast>
 		{/if}
-	{/if}
-
-	{#if form && 'message' in form && !claimed && form.error === 'not_open'}
-		<Toast variant="error" title={String(form.message)} role="alert" />
 	{/if}
 
 	<!-- The week, one row per swim (chronological) -->
@@ -283,29 +329,67 @@
 		gap: 1.5rem;
 	}
 
-	/* Luma-style cover image at the top of the sign-up page. */
+	/* Top of the page: stacked on mobile (cover above the event info). */
+	.top-split {
+		display: flex;
+		flex-direction: column;
+		gap: 1.5rem;
+	}
+
+	/* Luma-style cover at the top of the sign-up page. The halftone canvas fills
+	 * it; the box itself stays square at every size. */
 	.cover {
 		width: 100%;
-		border-radius: 0.75rem;
-		overflow: hidden;
-		border: 1px solid var(--color-header-border);
-		box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
-	}
-
-	.cover-img {
-		display: block;
-		width: 100%;
-		height: auto;
 		aspect-ratio: 1 / 1;
-		object-fit: cover;
+		border-radius: 0.5rem;
+		overflow: hidden;
+		border: 1px solid var(--color-border);
+		box-shadow: var(--shadow-card);
+		background-color: var(--color-surface);
 	}
 
-	/* The cover stays square at every size; on larger screens cap its width
-	 * (centered) so the square never becomes huge. */
-	@media (min-width: 42rem) {
+	/* The cover stays square at every size; on medium screens cap its width
+	 * (centered) so the square never becomes huge while still stacked. */
+	@media (min-width: 42rem) and (max-width: 47.99rem) {
 		.cover {
 			max-width: 26rem;
 			margin-inline: auto;
+		}
+	}
+
+	/*
+	 * Wide screens: split view — the event info (title, meta, counts) on the
+	 * left, the square cover as a thumbnail on the right, vertically centered
+	 * like a Luma event page. The swim rows below span the full width.
+	 */
+	@media (min-width: 48rem) {
+		.page {
+			max-width: 68rem;
+		}
+
+		.top-split {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) minmax(14rem, 20rem);
+			gap: 2.5rem;
+			align-items: center;
+		}
+
+		.event-hero {
+			order: 1;
+		}
+
+		.cover {
+			order: 2;
+			max-width: none;
+			margin-inline: 0;
+		}
+
+		.event-title {
+			font-size: 2rem;
+		}
+
+		.event-meta {
+			font-size: 1rem;
 		}
 	}
 
@@ -324,7 +408,7 @@
 
 	.event-title {
 		margin: 0;
-		font-size: 1.5rem;
+		font-size: 2rem;
 		font-weight: 700;
 		letter-spacing: -0.02em;
 		color: var(--color-ink);
@@ -334,21 +418,18 @@
 	.event-meta {
 		margin: 0;
 		font-size: 0.9375rem;
-		color: var(--color-nav-text);
+		color: var(--color-muted);
 	}
 
-	.event-count {
-		margin: 0.125rem 0 0;
-		font-size: 0.8125rem;
-		font-weight: 600;
-		color: var(--color-text);
-		opacity: 0.7;
-	}
-
+	/* Signed-in state as a small brand-tinted chip, not a text line. */
 	.signed-in {
-		margin: 0.375rem 0 0;
+		margin: 0.5rem 0 0;
+		align-self: flex-start;
 		font-size: 0.8125rem;
-		color: var(--color-accent-alt);
+		color: var(--color-brand);
+		background-color: var(--color-brand-soft);
+		padding: 0.25rem 0.75rem;
+		border-radius: 999px;
 	}
 
 	/* Countdown inside the "spot reserved" toast. */
@@ -356,7 +437,7 @@
 		font-size: 2.5rem;
 		font-weight: 700;
 		font-variant-numeric: tabular-nums;
-		color: var(--color-mistral-primary);
+		color: var(--color-brand);
 		letter-spacing: 0.02em;
 		line-height: 1;
 		text-align: center;
@@ -371,8 +452,8 @@
 		padding-inline: 1.25rem;
 		border: none;
 		border-radius: 0;
-		background-color: var(--color-ink);
-		color: var(--color-header-cta-text);
+		background-color: var(--color-brand);
+		color: var(--color-on-brand);
 		font-family: inherit;
 		font-size: 0.9375rem;
 		font-weight: 500;
@@ -382,11 +463,11 @@
 	}
 
 	.btn-primary:hover {
-		background-color: var(--color-ink-hover);
+		background-color: var(--color-brand-hover);
 	}
 
 	.btn-primary:focus-visible {
-		outline: 2px solid var(--color-ink);
+		outline: 2px solid var(--color-brand);
 		outline-offset: 2px;
 	}
 
@@ -395,7 +476,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.875rem;
-		border-top: 1px solid var(--color-header-border);
+		border-top: 1px solid var(--color-border);
 		padding-top: 1.25rem;
 	}
 
@@ -413,17 +494,16 @@
 		width: 3.5rem;
 		height: 3.5rem;
 		flex-shrink: 0;
-		background-color: var(--color-surface);
-		border: 1px solid var(--color-header-border);
-		border-radius: 0.75rem;
-		box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+		background-color: var(--color-brand-soft);
+		border: 1px solid var(--color-border);
+		border-radius: 0.5rem;
 	}
 
 	.date-month {
 		font-size: 0.625rem;
 		font-weight: 700;
 		letter-spacing: 0.08em;
-		color: var(--color-mistral-primary);
+		color: var(--color-brand);
 		line-height: 1;
 	}
 
@@ -453,7 +533,7 @@
 	.swim-time {
 		margin: 0;
 		font-size: 0.875rem;
-		color: var(--color-nav-text);
+		color: var(--color-muted);
 	}
 
 	/*
@@ -469,8 +549,7 @@
 
 	.empty-state {
 		margin: 0;
-		color: var(--color-text);
-		opacity: 0.75;
+		color: var(--color-muted);
 		font-style: italic;
 	}
 </style>
