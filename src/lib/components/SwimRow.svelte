@@ -1,8 +1,10 @@
 <!--
-	SwimRow — one swim on the sign-up page. Each swim is its own bordered card
-	standing on the page background (no divider lines, no container card around
-	the week): a date-block + weekday/time header, then its lanes as LaneCards
-	in a responsive grid. Mobile-first; theme tokens only (Req 10.3).
+	SwimRow — one swim on the sign-up page. The date-block + weekday/time/location
+	header sits OUTSIDE any card, directly on the page background (clicking it
+	opens the details pop-up with location + map). Only the lanes are wrapped in
+	a single surface card, packed tightly, so the lane cards still read as
+	distinct but clearly belong to one swim. Mobile-first; theme tokens only
+	(Req 10.3).
 -->
 <script lang="ts">
 	import LaneCard from './LaneCard.svelte';
@@ -126,17 +128,19 @@
 		</button>
 	</div>
 
-	<div class="lane-grid">
-		{#each swim.lanes as lane (lane.laneId)}
-			<LaneCard
-				{lane}
-				swimId={swim.swimId}
-				{disabled}
-				{onbusy}
-				signedUpLaneId={myLaneId}
-				errorMessage={erroredLaneId === lane.laneId ? errorMessage : null}
-			/>
-		{/each}
+	<div class="swim-lanes">
+		<div class="lane-grid">
+			{#each swim.lanes as lane (lane.laneId)}
+				<LaneCard
+					{lane}
+					swimId={swim.swimId}
+					{disabled}
+					{onbusy}
+					signedUpLaneId={myLaneId}
+					errorMessage={erroredLaneId === lane.laneId ? errorMessage : null}
+				/>
+			{/each}
+		</div>
 	</div>
 
 	<!-- Extra swim metadata (location + map) lives in this pop-up: there is no
@@ -173,17 +177,22 @@
 </section>
 
 <style>
-	/* Each swim is its own card on the page — bordered, no dividers between
-	 * swims and no container card around them. */
+	/* The swim block itself is uncarded — its header shows the page background. */
 	.swim-row {
+		display: flex;
+		flex-direction: column;
+		gap: 0.625rem;
+	}
+
+	/* Only the lanes are carded: one surface card per swim wrapping the lane
+	 * grid tightly, so the lane cards stay distinct but clearly group as one
+	 * swim. */
+	.swim-lanes {
 		background-color: var(--color-surface);
 		border: 1px solid var(--color-border);
 		border-radius: 0.5rem;
 		box-shadow: var(--shadow-card);
-		padding: 1rem;
-		display: flex;
-		flex-direction: column;
-		gap: 0.875rem;
+		padding: 0.625rem;
 	}
 
 	.swim-header {
@@ -402,11 +411,12 @@
 	/*
 	 * Responsive lane grid: one column on mobile (Req 9.1/9.3 — no horizontal
 	 * scroll), filling to 2–3 columns as width allows. `auto-fit` + a minmax
-	 * track width keeps each lane card comfortably wide before wrapping.
+	 * track width keeps each lane card comfortably wide before wrapping. The gap
+	 * is deliberately tight — the lanes belong to one swim.
 	 */
 	.lane-grid {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
-		gap: 0.875rem;
+		gap: 0.5rem;
 	}
 </style>

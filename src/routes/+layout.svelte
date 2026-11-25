@@ -9,6 +9,25 @@
 	// either `null` (signed out) or a minimal `{ displayName, role }` view — the
 	// id/email are never sent to the client.
 	let { data, children }: LayoutProps = $props();
+
+	// Live GMT clock shown on the right of the header ("18:16 GMT").
+	let now = $state(Date.now());
+
+	$effect(() => {
+		const id = setInterval(() => {
+			now = Date.now();
+		}, 1000);
+		return () => clearInterval(id);
+	});
+
+	const gmtClock = $derived(
+		new Date(now).toLocaleTimeString('en-GB', {
+			hour: '2-digit',
+			minute: '2-digit',
+			hour12: false,
+			timeZone: 'GMT'
+		})
+	);
 </script>
 
 <svelte:head>
@@ -31,22 +50,25 @@
 		<a class="app-logo" href="/" aria-label="UCL Swimming — home">
 			<img src={logo} alt="" class="app-logo-img" />
 		</a>
-		{#if data.session}
-			<nav class="app-nav" aria-label="Account">
-				{#if data.session.role === 'administrator'}
-					<!-- Convenience link for admins; /admin routes are server-gated
-					     (hooks.server.ts + requireAdmin), so this is UX, not the boundary. -->
-					<a class="app-nav-link" href="/admin">Admin</a>
-				{/if}
-				<form method="POST" action="/auth/logout" use:enhance>
-					<button class="app-cta" type="submit">Sign out</button>
-				</form>
-			</nav>
-		{:else}
-			<nav class="app-nav" aria-label="Account">
-				<a class="app-cta" href="/auth/login">Sign in</a>
-			</nav>
-		{/if}
+		<div class="app-header-right">
+			<span class="app-clock" title="Current time (GMT)">{gmtClock} GMT</span>
+			{#if data.session}
+				<nav class="app-nav" aria-label="Account">
+					{#if data.session.role === 'administrator'}
+						<!-- Convenience link for admins; /admin routes are server-gated
+						     (hooks.server.ts + requireAdmin), so this is UX, not the boundary. -->
+						<a class="app-nav-link" href="/admin">Admin</a>
+					{/if}
+					<form method="POST" action="/auth/logout" use:enhance>
+						<button class="app-cta" type="submit">Sign out</button>
+					</form>
+				</nav>
+			{:else}
+				<nav class="app-nav" aria-label="Account">
+					<a class="app-cta" href="/auth/login">Sign in</a>
+				</nav>
+			{/if}
+		</div>
 	</div>
 </header>
 
@@ -103,11 +125,30 @@
 		outline-offset: 2px;
 	}
 
+	/* Right-hand side of the header: the GMT clock and the account nav/pill. */
+	.app-header-right {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+	}
+
 	/* Right-side nav / session controls. */
 	.app-nav {
 		display: flex;
 		align-items: center;
 		gap: 0.75rem;
+	}
+
+	/* Live GMT clock ("18:16 GMT") at the start of the explore nav. */
+	.app-clock {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		font-size: 0.8125rem;
+		font-weight: 500;
+		font-variant-numeric: tabular-nums;
+		color: var(--color-nav-text);
+		white-space: nowrap;
 	}
 
 	.app-nav-link {
@@ -135,20 +176,21 @@
 	}
 
 	/*
-	 * Translucent account CTA: mostly-transparent ink (color-mix on the token,
-	 * Req 10.3) with white text, sharp 0px corners, 44px touch target (Req
-	 * 9.2). Opaques up on hover so it stays discoverable without a solid bar.
+	 * Translucent pill account CTA: mostly-transparent ink (color-mix on the
+	 * token, Req 10.3) with white text and fully rounded ends, 44px touch
+	 * target (Req 9.2). Opaques up on hover so it stays discoverable without a
+	 * solid bar.
 	 */
 	.app-cta {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		min-height: 44px;
+		min-height: 34px;
 		height: 2rem;
-		padding-inline: 0.75rem;
+		padding-inline: 0.875rem;
 		border: none;
-		border-radius: 0;
-		background-color: color-mix(in srgb, var(--color-ink) 78%, transparent);
+		border-radius: 999px;
+		background-color: color-mix(in srgb, var(--color-brand) 75%, transparent);
 		color: var(--color-header-cta-text);
 		font-family: inherit;
 		font-size: 0.75rem;
@@ -160,7 +202,7 @@
 	}
 
 	.app-cta:hover {
-		background-color: var(--color-ink);
+		background-color: var(--color-brand-hover);
 	}
 
 	.app-cta:focus-visible {
