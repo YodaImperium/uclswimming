@@ -40,7 +40,7 @@
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
 	// Pixel-snow overlay on this page only — flip to false after the holidays.
-	const snow = true;
+	const snow = false;
 
 	const EXPIRY_MESSAGE =
 		'Your reservation expired because authentication was not completed in time.';
@@ -397,7 +397,7 @@
 	<!-- Pixel snow layered between the page background and the UI: fixed at
 	     z-0, while .page sits at z-10 above it. Never intercepts clicks. -->
 	<div class="pointer-events-none fixed inset-0 z-0" aria-hidden="true">
-		<PixelSnow class="h-full w-full" accumulate glow={0} mouseInteraction={false} />
+		<PixelSnow class="h-full w-full" accumulate glow={0} mouseInteraction={false} density={0.2} opacity={0.8}/>
 	</div>
 {/if}
 
