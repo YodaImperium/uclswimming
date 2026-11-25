@@ -58,6 +58,7 @@
 		"#lib/*": "./src/lib/*"
 	},
 	"dependencies": {
+		"gsap": "^3.15.1",
 		"jose": "^6.2.13",
 		"zod": "^4.6.7"
 	}

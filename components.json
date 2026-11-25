@@ -13,6 +13,9 @@
 	},
 	"typescript": true,
 	"registry": "https://shadcn-svelte.com/registry",
+	"registries": {
+		"@sveltebits": "https://sveltebits.xyz/r/{name}.json"
+	},
 	"style": "lyra",
 	"iconLibrary": "tabler",
 	"menuColor": "default",

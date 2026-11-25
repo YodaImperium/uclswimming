@@ -3,13 +3,16 @@
 	import favicon from '#lib/assets/fblogo.png';
 	import logo from '#lib/assets/fblogo.png';
 	import { enhance } from '$app/forms';
-	import { activeTheme } from '#lib/theme/season.js';
+	import PixelSnow from '#lib/components/svelte-bits/PixelSnow.svelte';
 	import type { LayoutProps } from './$types';
 
 	// `data.session` is provided by +layout.server.ts (Task 22, Req 12.5). It is
 	// either `null` (signed out) or a minimal `{ displayName, role }` view — the
 	// id/email are never sent to the client.
 	let { data, children }: LayoutProps = $props();
+
+	// Pixel-snow overlay on/off — flip to false after the holidays.
+	const snow = true;
 
 	// Live GMT clock shown on the right of the header ("18:16 GMT").
 	let now = $state(Date.now());
@@ -30,13 +33,6 @@
 		})
 	);
 
-	// Apply the active seasonal theme as data-theme on <html>; the palettes
-	// live in themes.css. null = default look (see src/lib/theme/season.ts).
-	$effect(() => {
-		const root = document.documentElement;
-		if (activeTheme) root.dataset.theme = activeTheme;
-		else delete root.dataset.theme;
-	});
 </script>
 
 <svelte:head>
@@ -82,6 +78,14 @@
 </header>
 
 {@render children()}
+
+<!-- Pixel-snow overlay, on/off via the `snow` toggle above. Sits above
+     page content but below the sticky header (z-50), never intercepts clicks. -->
+{#if snow}
+	<div class="pointer-events-none fixed inset-0 z-40" aria-hidden="true">
+		<PixelSnow class="h-full w-full glow{0}" />
+	</div>
+{/if}
 
 <style>
 	/*
