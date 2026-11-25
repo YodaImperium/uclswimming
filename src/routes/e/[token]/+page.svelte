@@ -34,9 +34,13 @@
 	import IconCopy from '@tabler/icons-svelte/icons/copy';
 	import { page } from '$app/state';
 	import HalftoneReveal from '#lib/components/HalftoneReveal.svelte';
+	import PixelSnow from '#lib/components/svelte-bits/PixelSnow.svelte';
 	import coverSrc from '#lib/assets/uclchristmas.jpg?url';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+
+	// Pixel-snow overlay on this page only — flip to false after the holidays.
+	const snow = true;
 
 	const EXPIRY_MESSAGE =
 		'Your reservation expired because authentication was not completed in time.';
@@ -389,6 +393,14 @@
 	<title>Sign up — UCL Swimming</title>
 </svelte:head>
 
+{#if snow}
+	<!-- Pixel snow layered between the page background and the UI: fixed at
+	     z-0, while .page sits at z-10 above it. Never intercepts clicks. -->
+	<div class="pointer-events-none fixed inset-0 z-0" aria-hidden="true">
+		<PixelSnow class="h-full w-full" accumulate glow={0} mouseInteraction={false} />
+	</div>
+{/if}
+
 <main class="page">
 	<!-- Split hero: on wide screens the event info sits on the left and the
 	     square cover thumbnail on the right (Luma-style); on mobile the cover
@@ -563,6 +575,8 @@
 	 * columns); on a phone every lane stacks. Theme tokens only (Req 10.3).
 	 */
 	.page {
+		position: relative;
+		z-index: 10; /* above the pixel-snow overlay (z-0), below the header (z-50) */
 		width: 100%;
 		max-width: 64rem; /* room for a few lanes side by side on desktop */
 		margin-inline: auto;
