@@ -16,14 +16,31 @@
 -->
 <script lang="ts">
 	import type { ActionData, PageData } from './$types';
+	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import LaneCard from '#lib/components/LaneCard.svelte';
+	import SwimRow, { type SwimLocation } from '#lib/components/SwimRow.svelte';
 	import Toast from '#lib/components/Toast.svelte';
 	import Toaster from '#lib/components/ui/sonner/sonner.svelte';
+	import ToggleGroup from '#lib/components/ui/toggle-group/toggle-group.svelte';
+	import ToggleGroupItem from '#lib/components/ui/toggle-group/toggle-group-item.svelte';
+	import Badge from '#lib/components/ui/badge/badge.svelte';
+	import InputGroup from '#lib/components/ui/input-group/input-group.svelte';
+	import InputGroupInput from '#lib/components/ui/input-group/input-group-input.svelte';
+	import InputGroupAddon from '#lib/components/ui/input-group/input-group-addon.svelte';
+	import InputGroupButton from '#lib/components/ui/input-group/input-group-button.svelte';
+	import IconPool from '@tabler/icons-svelte/icons/pool';
+	import IconUsers from '@tabler/icons-svelte/icons/users';
+	import IconClock from '@tabler/icons-svelte/icons/clock';
+	import IconCopy from '@tabler/icons-svelte/icons/copy';
+	import { page } from '$app/state';
 	import HalftoneReveal from '#lib/components/HalftoneReveal.svelte';
-	import coverSrc from '#lib/assets/fblogo.png?url';
+	import PixelSnow from '#lib/components/svelte-bits/PixelSnow.svelte';
+	import coverSrc from '#lib/assets/uclchristmas.jpg?url';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+
+	// Pixel-snow overlay on this page only — flip to false after the holidays.
+	const snow = false;
 
 	const EXPIRY_MESSAGE =
 		'Your reservation expired because authentication was not completed in time.';
@@ -95,11 +112,11 @@
 		claimed && form && 'expiresAt' in form ? new Date(form.expiresAt as string) : null
 	);
 
+	// Ticking clock shared by the claim-expiry countdown (Req 4.3) and the
+	// sign-up release countdown shown in the hero meta.
 	let now = $state(Date.now());
 
 	$effect(() => {
-		if (!expiresAt) return;
-		now = Date.now();
 		const id = setInterval(() => {
 			now = Date.now();
 		}, 1000);
@@ -114,6 +131,28 @@
 		const minutes = Math.floor(totalSeconds / 60);
 		const seconds = totalSeconds % 60;
 		return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+	});
+
+	// --- Sign-up release status (week.releaseTime) ---------------------------
+	//
+	// The week's single release time is when sign-ups open: before it the hero
+	// meta shows a live countdown, after it an "open" chip.
+
+	const releaseTime = $derived(new Date(data.week.releaseTime));
+	const signupsOpen = $derived(!isNaN(releaseTime.getTime()) && releaseTime.getTime() <= now);
+
+	/** "3d 4h 12m" / "4h 12m 05s" / "2m 05s" until the week's release time. */
+	const releaseCountdown = $derived.by(() => {
+		if (isNaN(releaseTime.getTime())) return '';
+		const totalSeconds = Math.max(0, Math.ceil((releaseTime.getTime() - now) / 1000));
+		const d = Math.floor(totalSeconds / 86400);
+		const h = Math.floor((totalSeconds % 86400) / 3600);
+		const m = Math.floor((totalSeconds % 3600) / 60);
+		const s = totalSeconds % 60;
+		const ss = s.toString().padStart(2, '0');
+		if (d > 0) return `${d}d ${h}h ${m}m`;
+		if (h > 0) return `${h}h ${m}m ${ss}s`;
+		return `${m}m ${ss}s`;
 	});
 
 	// --- Informational toasts (shadcn-svelte sonner) -------------------------
@@ -147,31 +186,97 @@
 		}
 	});
 
+	// --- Scroll restoration across the auth round-trip -----------------------
+	//
+	// Claiming a spot without a session sends the member through
+	// /auth/login ?returnTo=/e/{token} and back — a FULL page load, so the
+	// browser lands at the top and the member loses their place among the
+	// lanes. Remember this page's scroll offset while it is on screen and
+	// restore it after hydration when the page loads again.
+
+	onMount(() => {
+		const key = `scroll:${window.location.pathname}`;
+		const read = () => {
+			try {
+				return sessionStorage.getItem(key);
+			} catch {
+				return null;
+			}
+		};
+		const saved = read();
+		if (saved !== null) {
+			try {
+				sessionStorage.removeItem(key);
+			} catch {
+				// ignore
+			}
+			const y = Number(saved);
+			if (!isNaN(y) && y > 0) {
+				// Wait two frames so the server-rendered content has its final height.
+				requestAnimationFrame(() =>
+					requestAnimationFrame(() => window.scrollTo(0, y))
+				);
+			}
+		}
+		const onScroll = () => {
+			try {
+				sessionStorage.setItem(key, String(window.scrollY));
+			} catch {
+				// storage unavailable (private mode) — scroll restore just won't happen
+			}
+		};
+		window.addEventListener('scroll', onScroll, { passive: true });
+		return () => window.removeEventListener('scroll', onScroll);
+	});
+
+	// --- Share the event: truncated link + copy button -----------------------
+
+	/** The full sign-up link of this page (SSR-safe via $app/state). */
+	const shareUrl = $derived(page.url.href);
+
+	/** Shortened link shown in the share bar, e.g. "host/e/ab12cd34…". */
+	const shareUrlShort = $derived.by(() => {
+		const u = new URL(page.url.href);
+		return `${u.host}/e/${data.token.slice(0, 8)}…`;
+	});
+
+	/** Copy the full sign-up link to the clipboard (with a toast). */
+	async function copyShareLink() {
+		try {
+			await navigator.clipboard.writeText(shareUrl);
+			toast.success('Link copied', { description: 'The sign-up link is on your clipboard.' });
+		} catch {
+			toast.error('Could not copy the link', { description: shareUrl });
+		}
+	}
+
 	// --- Formatting --------------------------------------------------------
 
-	function formatDate(ymd: string): string {
-		const d = new Date(`${ymd}T00:00:00Z`);
-		if (isNaN(d.getTime())) return ymd;
-		return d.toLocaleDateString(undefined, {
-			weekday: 'long',
+	/** Date -> "Mon 5 Jan" (UTC) — the compact day label used in week ranges. */
+	function formatWeekDay(d: Date): string {
+		return d.toLocaleDateString('en-GB', {
+			weekday: 'short',
 			day: 'numeric',
-			month: 'long',
-			timeZone: 'GMT'
+			month: 'short',
+			timeZone: 'UTC'
 		});
 	}
 
-	function formatTime(hms: string): string {
-		return hms.slice(0, 5);
-	}
-
-	/** "YYYY-MM-DD" -> { month: 'NOV', day: '03' } for a swim's date block. */
-	function dateBlock(ymd: string): { month: string; day: string } {
-		const d = new Date(`${ymd}T00:00:00Z`);
-		if (isNaN(d.getTime())) return { month: '', day: '' };
-		return {
-			month: d.toLocaleDateString('en', { month: 'short', timeZone: 'UTC' }).toUpperCase(),
-			day: d.toLocaleDateString('en', { day: '2-digit', timeZone: 'UTC' })
-		};
+	/**
+	 * The calendar week (Monday..Sunday, UTC) this sign-up week covers, anchored
+	 * on the earliest swim day (falling back to the release time when the week
+	 * has no swims yet). Returns null for an unparseable anchor.
+	 */
+	function weekBounds(anchor: Date): { monday: Date; sunday: Date } | null {
+		if (isNaN(anchor.getTime())) return null;
+		const day = new Date(
+			Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth(), anchor.getUTCDate())
+		);
+		day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7)); // back to Monday
+		const monday = day;
+		const sunday = new Date(monday);
+		sunday.setUTCDate(sunday.getUTCDate() + 6);
+		return { monday, sunday };
 	}
 
 	/** Totals across the whole week for the hero summary. */
@@ -195,11 +300,106 @@
 			`${a.swimDate}T${a.swimTime}`.localeCompare(`${b.swimDate}T${b.swimTime}`)
 		)
 	);
+
+	// --- Lane filter (mobile: lanes of a swim stack, not side by side) ------
+
+	/**
+	 * Distinct lane names across the whole week, sorted naturally so "Lane 2"
+	 * comes before "Lane 10". The filter offers one radio per lane type
+	 * automatically — whatever lanes this week has, they all appear.
+	 */
+	const laneNames = $derived(
+		[...new Set(data.swims.flatMap((s) => s.lanes.map((l) => l.name)))].sort((a, b) =>
+			a.localeCompare(b, undefined, { numeric: true })
+		)
+	);
+
+	/** Selected lane filter; 'all' (the default) shows every lane. */
+	let laneFilter = $state('all');
+
+	/**
+	 * DUMMY location shown for every swim until the data model carries a real
+	 * one — deliberately hardcoded here, not wired to the server yet. Shown in
+	 * the swim's details pop-up together with the map.
+	 */
+	const DUMMY_LOCATION: SwimLocation = {
+		name: 'UCL Pool',
+		address: 'Gower Street, London WC1E 6BT',
+		lat: 51.5246,
+		lng: -0.134
+	};
+
+	/**
+	 * Pill styling for one lane-filter option: brand-filled when selected
+	 * (bits-ui single-select sets data-state="on" / aria-checked), soft brand
+	 * tint on hover otherwise, and a 44px touch target (Req 9.2).
+	 */
+	const laneFilterItemClass =
+		'rounded-full min-h-11 px-4 text-sm hover:bg-brand-soft data-[state=on]:bg-brand data-[state=on]:hover:bg-brand-hover data-[state=on]:text-on-brand data-[state=on]:hover:text-on-brand data-[state=on]:border-brand aria-pressed:bg-brand aria-pressed:text-on-brand aria-pressed:border-brand';
+
+	// --- Hero badges (shadcn Badge, themed via utilities) --------------------
+	//
+	// The lyra badge base is small and square (h-5, rounded-none); these
+	// overrides turn it into a roomier pill. `default` variant is brand-filled
+	// (--color-primary aliases the brand token), `outline` is the neutral one.
+
+	/** Neutral outline badge for the week facts (swims, spots taken). */
+	const metaBadgeClass = 'rounded-full h-auto px-2.5 py-1 gap-1.5 text-muted';
+	/** Brand-filled badge for the sign-up status (open / countdown). */
+	const statusBadgeClass = 'rounded-full h-auto px-3 py-1 font-semibold gap-1.5 tabular-nums';
+	/** Success-tinted override for the "open now" state. */
+	const openBadgeClass =
+		'bg-[color-mix(in_srgb,var(--color-success)_12%,var(--color-surface))] text-success';
+	/** Brand-soft badge for the signed-in member. */
+	const signedInBadgeClass = 'bg-brand-soft text-brand';
+
+	/**
+	 * The swims as displayed under the current lane filter. With a specific
+	 * lane selected, each swim keeps only its lanes of that name and swims
+	 * without one drop out, so on mobile the member scrolls only the lane
+	 * type they are interested in. 'all' leaves the week untouched.
+	 */
+	const visibleSwims = $derived(
+		laneFilter === 'all'
+			? sortedSwims
+			: sortedSwims
+					.map((s) => ({ ...s, lanes: s.lanes.filter((l) => l.name === laneFilter) }))
+					.filter((s) => s.lanes.length > 0)
+	);
+
+	/**
+	 * Whole-week label for the hero meta next to the cover, e.g.
+	 * "Mon 10 Nov – Sun 16 Nov 2025" (the year appears once when both ends
+	 * share it). The week runs Monday to Sunday — not just first-to-last swim —
+	 * anchored on the earliest swim day (release time when there are no swims).
+	 * Also used as the swim list's accessible name.
+	 */
+	const weekRangeLabel = $derived.by(() => {
+		const anchor =
+			sortedSwims.length > 0
+				? new Date(`${sortedSwims[0].swimDate}T00:00:00Z`)
+				: new Date(data.week.releaseTime);
+		const bounds = weekBounds(anchor);
+		if (!bounds) return '';
+		const { monday, sunday } = bounds;
+		const sameYear = monday.getUTCFullYear() === sunday.getUTCFullYear();
+		return sameYear
+			? `${formatWeekDay(monday)} – ${formatWeekDay(sunday)} ${sunday.getUTCFullYear()}`
+			: `${formatWeekDay(monday)} ${monday.getUTCFullYear()} – ${formatWeekDay(sunday)} ${sunday.getUTCFullYear()}`;
+	});
 </script>
 
 <svelte:head>
 	<title>Sign up — UCL Swimming</title>
 </svelte:head>
+
+{#if snow}
+	<!-- Pixel snow layered between the page background and the UI: fixed at
+	     z-0, while .page sits at z-10 above it. Never intercepts clicks. -->
+	<div class="pointer-events-none fixed inset-0 z-0" aria-hidden="true">
+		<PixelSnow class="h-full w-full" accumulate glow={0} mouseInteraction={false} density={0.2} opacity={0.8}/>
+	</div>
+{/if}
 
 <main class="page">
 	<!-- Split hero: on wide screens the event info sits on the left and the
@@ -232,14 +432,54 @@
 		<header class="event-hero">
 			<div class="event-info">
 			<h1 class="event-title">Fitness Squad Sessions</h1>
-			<p class="event-meta">
-				Sign up for this week’s swims · {totalSignedUp} of {totalSpots} spots taken
-			</p>
-			{#if signedIn}
-				<p class="signed-in" aria-live="polite">
-					Signed in as <strong>{signedIn.displayName}</strong>
-				</p>
-			{/if}
+			<!-- The week range stays plain text; the facts are badges below it. -->
+			<p class="event-meta">{weekRangeLabel}</p>
+			<div class="meta-badges">
+				<Badge variant="outline" class={metaBadgeClass}>
+					<IconPool aria-hidden="true" />
+					{sortedSwims.length}
+					{sortedSwims.length === 1 ? 'swim' : 'swims'}
+				</Badge>
+				<Badge variant="outline" class={metaBadgeClass}>
+					<IconUsers aria-hidden="true" />
+					{totalSignedUp} of {totalSpots} spots taken
+				</Badge>
+				{#if signupsOpen}
+					<Badge class="{statusBadgeClass} {openBadgeClass}">Sign-ups open now</Badge>
+				{:else}
+					<Badge class={statusBadgeClass} role="timer" aria-label="Time until sign-ups open">
+						<IconClock aria-hidden="true" />Sign-ups open in {releaseCountdown}
+					</Badge>
+				{/if}
+				{#if signedIn}
+					<Badge class="{statusBadgeClass} {signedInBadgeClass}" aria-live="polite">
+						Signed in as <strong>{signedIn.displayName}</strong>
+					</Badge>
+				{/if}
+			</div>
+			<!-- Share the event: truncated link with a copy button on the right. -->
+			<InputGroup
+				class="rounded-full h-10 border-border bg-surface mt-3 max-w-[22rem] md:max-w-[26rem]"
+			>
+				<InputGroupInput
+					readonly
+					value={shareUrlShort}
+					aria-label="Sign-up link"
+					class="text-muted"
+					onclick={(e) => e.currentTarget.select()}
+				/>
+				<InputGroupAddon align="inline-end">
+					<InputGroupButton
+						size="icon-sm"
+						variant="ghost"
+						class="rounded-full"
+						onclick={copyShareLink}
+						aria-label="Copy sign-up link"
+					>
+						<IconCopy aria-hidden="true" />
+					</InputGroupButton>
+				</InputGroupAddon>
+			</InputGroup>
 			</div>
 		</header>
 	</div>
@@ -270,46 +510,61 @@
 		{/if}
 	{/if}
 
-	<!-- The week, one row per swim (chronological) -->
-	{#if sortedSwims.length === 0}
+	<!-- Lane filter: on mobile the lanes of each swim stack in a single column
+	     instead of sitting side by side, so a single-select pill menu lets the
+	     member focus on the one lane type they are interested in (items expose
+	     role="radio" + aria-checked, so it stays a real radio group for AT).
+	     Options are derived from the lane names present in this week — every
+	     lane type is offered automatically — and the default is "All lanes".
+	     Hidden when the week has only a single lane type, where filtering would
+	     be a no-op. -->
+	{#if laneNames.length > 1}
+		<div class="lane-filter">
+			<ToggleGroup
+				type="single"
+				variant="outline"
+				spacing={2}
+				value={laneFilter}
+				onValueChange={(v) => {
+					// bits-ui single-select emits "" when the active pill is clicked
+					// again; treat that as "back to all lanes", never as no selection.
+					laneFilter = v === '' ? 'all' : v;
+				}}
+				class="w-full flex-wrap"
+				aria-labelledby="lane-filter-label"
+			>
+				<ToggleGroupItem value="all" class={laneFilterItemClass}>All</ToggleGroupItem>
+				{#each laneNames as name (name)}
+					<ToggleGroupItem value={name} class={laneFilterItemClass}>{name}</ToggleGroupItem>
+				{/each}
+			</ToggleGroup>
+		</div>
+	{/if}
+
+	<!-- Each swim is its own SwimRow card, listed chronologically under the lane
+	     filter — no outer container card around the week. The section keeps the
+	     week label as its accessible name; the week's meta (date range, sign-up
+	     status) sits in the hero above, next to the cover. -->
+	{#if visibleSwims.length === 0}
 		<p class="empty-state">No swims have been scheduled for this week yet.</p>
 	{:else}
-		{#each sortedSwims as swim (swim.swimId)}
-			<section class="swim-row" aria-labelledby={`swim-${swim.swimId}`}>
-				<div class="swim-header">
-					<div class="date-block" aria-hidden="true">
-						<span class="date-month">{dateBlock(swim.swimDate).month}</span>
-						<span class="date-day">{dateBlock(swim.swimDate).day}</span>
-					</div>
-					<div class="swim-heading-text">
-						<h2 id={`swim-${swim.swimId}`} class="swim-title">{formatDate(swim.swimDate)}</h2>
-						<p class="swim-time">{formatTime(swim.swimTime)}</p>
-					</div>
-				</div>
-
-				<div class="lane-grid">
-					{#each swim.lanes as lane (lane.laneId)}
-						{@const myLaneId =
-							effectiveMyClaims.find((c) => c.swimId === swim.swimId)?.laneId ?? null}
-						<LaneCard
-							{lane}
-							swimId={swim.swimId}
-							disabled={anyPending || claimedSwimId === swim.swimId}
-							onbusy={(busy) => {
-								anyPending = busy;
-							}}
-							signedUpLaneId={myLaneId}
-							errorMessage={erroredSwimId === swim.swimId &&
-							erroredLaneId === lane.laneId &&
-							form &&
-							'message' in form
-								? String(form.message)
-								: null}
-						/>
-					{/each}
-				</div>
-			</section>
-		{/each}
+		<section class="swim-list" aria-label={weekRangeLabel || 'This week'}>
+			{#each visibleSwims as swim (swim.swimId)}
+				<SwimRow
+					{swim}
+					location={DUMMY_LOCATION}
+					disabled={anyPending || claimedSwimId === swim.swimId}
+					myClaims={effectiveMyClaims}
+					erroredLaneId={erroredSwimId === swim.swimId ? erroredLaneId : null}
+					errorMessage={erroredSwimId === swim.swimId && form && 'message' in form
+						? String(form.message)
+						: null}
+					onbusy={(busy) => {
+						anyPending = busy;
+					}}
+				/>
+			{/each}
+		</section>
 	{/if}
 </main>
 
@@ -320,6 +575,8 @@
 	 * columns); on a phone every lane stacks. Theme tokens only (Req 10.3).
 	 */
 	.page {
+		position: relative;
+		z-index: 10; /* above the pixel-snow overlay (z-0), below the header (z-50) */
 		width: 100%;
 		max-width: 64rem; /* room for a few lanes side by side on desktop */
 		margin-inline: auto;
@@ -387,10 +644,6 @@
 		.event-title {
 			font-size: 2rem;
 		}
-
-		.event-meta {
-			font-size: 1rem;
-		}
 	}
 
 	.event-hero {
@@ -415,22 +668,25 @@
 		line-height: 1.15;
 	}
 
+	/* Week range as plain muted text (the whole calendar week, Mon–Sun). */
 	.event-meta {
-		margin: 0;
+		margin: 0.25rem 0 0;
 		font-size: 0.9375rem;
 		color: var(--color-muted);
 	}
 
-	/* Signed-in state as a small brand-tinted chip, not a text line. */
-	.signed-in {
-		margin: 0.5rem 0 0;
-		align-self: flex-start;
-		font-size: 0.8125rem;
-		color: var(--color-brand);
-		background-color: var(--color-brand-soft);
-		padding: 0.25rem 0.75rem;
-		border-radius: 999px;
+	/* Badge row: week facts (swims, spots) + status / signed-in. Styled via
+	 * the utility class consts in the script since scoped CSS cannot reach
+	 * into Badge. */
+	.meta-badges {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		margin-top: 0.625rem;
 	}
+
+	/* The share bar itself (truncated sign-up link + copy button) is a shadcn
+	 * input-group, styled entirely via utility classes in the markup. */
 
 	/* Countdown inside the "spot reserved" toast. */
 	.countdown {
@@ -471,79 +727,20 @@
 		outline-offset: 2px;
 	}
 
-	/* One swim row: a date-block + title header, then its lanes in a grid. */
-	.swim-row {
+	/* Lane filter above the week: label + wrapping pill options. The pills
+	 * themselves clear the 44px touch target (Req 9.2) via min-h-11. */
+	.lane-filter {
 		display: flex;
 		flex-direction: column;
-		gap: 0.875rem;
-		border-top: 1px solid var(--color-border);
-		padding-top: 1.25rem;
+		gap: 0.375rem;
+		align-self: center;
 	}
 
-	.swim-header {
-		display: flex;
-		gap: 0.875rem;
-		align-items: center;
-	}
-
-	.date-block {
+	/* The swim list: plain layout container (no card of its own) — each swim is
+	 * its own SwimRow card on the page background. */
+	.swim-list {
 		display: flex;
 		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		width: 3.5rem;
-		height: 3.5rem;
-		flex-shrink: 0;
-		background-color: var(--color-brand-soft);
-		border: 1px solid var(--color-border);
-		border-radius: 0.5rem;
-	}
-
-	.date-month {
-		font-size: 0.625rem;
-		font-weight: 700;
-		letter-spacing: 0.08em;
-		color: var(--color-brand);
-		line-height: 1;
-	}
-
-	.date-day {
-		font-size: 1.25rem;
-		font-weight: 700;
-		color: var(--color-ink);
-		line-height: 1.2;
-		font-variant-numeric: tabular-nums;
-	}
-
-	.swim-heading-text {
-		display: flex;
-		flex-direction: column;
-		gap: 0.1rem;
-		min-width: 0;
-	}
-
-	.swim-title {
-		margin: 0;
-		font-size: 1.0625rem;
-		font-weight: 700;
-		color: var(--color-ink);
-		letter-spacing: -0.01em;
-	}
-
-	.swim-time {
-		margin: 0;
-		font-size: 0.875rem;
-		color: var(--color-muted);
-	}
-
-	/*
-	 * Responsive lane grid: one column on mobile (Req 9.1/9.3 — no horizontal
-	 * scroll), filling to 2–3 columns as width allows. `auto-fit` + a minmax
-	 * track width keeps each lane card comfortably wide before wrapping.
-	 */
-	.lane-grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
 		gap: 0.875rem;
 	}
 

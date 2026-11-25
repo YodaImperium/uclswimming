@@ -617,8 +617,10 @@
 				let resolved = value.trim();
 				if (resolved.startsWith('var(')) {
 					const name = resolved.slice(4, -1).split(',')[0].trim();
-					resolved =
-						getComputedStyle(document.documentElement).getPropertyValue(name).trim() || resolved;
+					// Resolve against this component's own canvas, so an ancestor can
+					// locally override a token (e.g. a theme keeping the cover light).
+					const scope = canvasEl ?? document.documentElement;
+					resolved = getComputedStyle(scope).getPropertyValue(name).trim() || resolved;
 				}
 				probe.clearRect(0, 0, 1, 1);
 				// Sentinel: if the assignment below is invalid (e.g. the var() has

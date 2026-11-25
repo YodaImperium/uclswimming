@@ -1,0 +1,448 @@
+@import 'tailwindcss';
+@import "tw-animate-css";
+@import "shadcn-svelte/tailwind.css";
+@import "@fontsource-variable/inter";
+/*
+ ---break---
+ */
+@custom-variant dark (&:is(.dark *));
+@plugin '@tailwindcss/forms';
+@plugin '@tailwindcss/typography';
+
+/*
+ * Centralized theme tokens + mobile-first base styles (Requirements 9 & 10).
+ *
+ * This file is the single CSS source of truth for theme values (Req 10.2),
+ * imported once via the root layout (`+layout.svelte`) so every surface
+ * (Home_Page, claim interface) renders from identical token values (Req 10.1).
+ *
+ * The `@theme` block below declares the aquatic palette and typography as
+ * Tailwind v4 theme variables. Tailwind both (a) emits them as CSS custom
+ * properties on :root so any component can reference var(--color-*) directly,
+ * and (b) maps them to utility classes (bg-background, text-text, bg-accent,
+ * font-base, …). A new design spec is applied by editing values here (and the
+ * TS mirror in `src/lib/theme/tokens.ts`) only — no component markup changes
+ * (Req 10.4). Components must never hardcode colors or font families (Req 10.3).
+ */
+
+@theme {
+	--color-background: #f4f9fb; /* near-white with an aqua hint */
+	--color-surface: #ffffff; /* primary surface */
+	--color-accent: #0097b2; /* teal / cyan accent */
+	--color-text: #06323d; /* deep water text */
+	--color-accent-alt: #2a6f97; /* secondary blue */
+	--color-danger: #c1452b; /* coral / danger */
+	/* Faint grid-line tint for the page-background grid overlay: a low-alpha
+	 * form of the brand colour (derived, so re-skinning --color-brand re-tints
+	 * the grid automatically). Req 10.1/10.3. */
+	--color-grid-line: color-mix(in srgb, var(--color-brand) 7%, transparent);
+
+	/*
+	 * Mistral-style header tokens. Inspired by the mistral.ai top navigation:
+	 * a sticky white bar (~64px) with the signature sunset-stripe gradient as
+	 * its bottom edge, a pixel-block logo in sunset hues, and a dark ink CTA
+	 * button. Used by the app header in +layout.svelte (Req 10.3 — no
+	 * hardcoded hex in components).
+	 */
+	--color-header-bg: #ffffff; /* canvas white */
+	--color-header-border: #ededed; /* hairline-soft */
+	--color-ink: #1f1f1f; /* Mistral Black — CTA button + brand text */
+	--color-ink-hover: #3d3d3d; /* ink-tint, hover state */
+	--color-nav-text: #4a4a4a; /* slate, nav links */
+	--color-nav-text-hover: #1f1f1f; /* ink on hover */
+	--color-header-cta-text: #ffffff; /* on-dark, text on ink button */
+
+	/*
+	 * Semantic brand tokens — the small re-skinnable set. To fit the club
+	 * palette, edit ONLY these (and optionally --color-background) in this
+	 * @theme block and the mirror in src/lib/theme/tokens.ts; every component
+	 * then picks the new palette up without markup changes (Req 10.4).
+	 *
+	 * Defaults are a deep pool blue that harmonizes with the pale aqua page
+	 * background: brand = primary interactive colour, brand-hover = pressed/
+	 * hover, brand-soft = tinted surface for pills/badges, on-brand = text
+	 * sitting on a filled brand surface.
+	 */
+	--color-brand: #2d214f; /* club primary — CTAs, key accents */
+	--color-brand-hover: #714dc1; /* brand, hover/pressed state */
+	--color-brand-soft: #e9d8fe; /* brand tint — pills, badges, highlights */
+	--color-on-brand: #ffffff; /* text on a filled brand surface */
+	/* Semantic neutrals (separate from the header-specific names above). */
+	--color-border: #e6eaed; /* hairline borders on cards, dialogs, toasts */
+	--color-muted: #5b6b73; /* secondary / muted text */
+	/* Semantic status colours for toasts, errors, badges. */
+	--color-success: #157f3d;
+	--color-warning: #b45309;
+	/* Elevation scale. */
+	--shadow-card: 0 1px 2px rgb(0 0 0 / 0.05);
+	--shadow-pop: 0 16px 48px rgb(0 0 0 / 0.18);
+	--shadow-toast: 0 8px 24px rgb(0 0 0 / 0.12);
+
+	/*
+	 * Mistral sunset palette — the signature gradient stripe that closes every
+	 * mistral.ai page. Used for the header's bottom border stripe and the
+	 * pixel-block logo mark. Order runs red → orange → yellow → cream.
+	 */
+	--color-mistral-primary: #fa520f; /* saturated orange — primary CTA */
+	--color-mistral-primary-deep: #cc3a05; /* deep orange — pressed state */
+	--color-mistral-flame: #fb6424; /* flame */
+	--color-mistral-block-7: #ff8105; /* block orange */
+	--color-mistral-sunshine-700: #ffa110; /* amber */
+	--color-mistral-sunshine-500: #ffb83e; /* gold */
+	--color-mistral-yellow: #ffd900; /* saturated yellow */
+	--color-mistral-cream: #fff8e0; /* cream surface */
+	--color-mistral-cream-light: #fffaeb; /* warm ivory */
+	/* Pixel logo block colors (sunset gradient left-to-right) */
+	--color-pixel-1: #ffd900;
+	--color-pixel-2: #ffe295;
+	--color-pixel-3: #ffa110;
+	--color-pixel-4: #ff8105;
+	--color-pixel-5: #fb6424;
+	--color-pixel-6: #fa520f;
+
+	--font-base: 'Inter', system-ui, sans-serif;
+
+	--font-sans: 'Inter Variable', sans-serif;
+
+	--color-sidebar-ring: var(--sidebar-ring);
+
+	--color-sidebar-border: var(--sidebar-border);
+
+	--color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+
+	--color-sidebar-accent: var(--sidebar-accent);
+
+	--color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+
+	--color-sidebar-primary: var(--sidebar-primary);
+
+	--color-sidebar-foreground: var(--sidebar-foreground);
+
+	--color-sidebar: var(--sidebar);
+
+	--color-chart-5: var(--chart-5);
+
+	--color-chart-4: var(--chart-4);
+
+	--color-chart-3: var(--chart-3);
+
+	--color-chart-2: var(--chart-2);
+
+	--color-chart-1: var(--chart-1);
+
+	/* shadcn component accents (e.g. radio-group) alias the club brand, so
+	 * shadcn primitives pick up the re-skinnable palette automatically. */
+	--color-ring: var(--color-brand);
+
+	--color-input: var(--input);
+
+	--color-destructive: var(--destructive);
+
+	--color-accent-foreground: var(--accent-foreground);
+
+	--color-muted-foreground: var(--muted-foreground);
+
+	--color-secondary-foreground: var(--secondary-foreground);
+
+	--color-secondary: var(--secondary);
+
+	--color-primary-foreground: var(--color-on-brand);
+
+	--color-primary: var(--color-brand);
+
+	--color-popover-foreground: var(--popover-foreground);
+
+	--color-popover: var(--popover);
+
+	--color-card-foreground: var(--card-foreground);
+
+	--color-card: var(--card);
+
+	--color-foreground: var(--foreground);
+
+	--radius-sm: calc(var(--radius) * 0.6);
+
+	--radius-md: calc(var(--radius) * 0.8);
+
+	--radius-lg: var(--radius);
+
+	--radius-xl: calc(var(--radius) * 1.4);
+
+	--radius-2xl: calc(var(--radius) * 1.8);
+
+	--radius-3xl: calc(var(--radius) * 2.2);
+
+	--radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/*
+ * Mobile-first base styles (Requirement 9).
+ *
+ * The app is single-column by default (phones first). Both surfaces source the
+ * background, text color, and font family from the theme tokens (Req 10.1).
+ */
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	/* No horizontal overflow on narrow viewports (Req 9.3 / 9.4). */
+	max-width: 100%;
+	overflow-x: hidden;
+}
+
+body {
+	margin: 0;
+	min-height: 100vh;
+	/* Theme-sourced base presentation (Req 10.1). */
+	background-color: var(--color-background);
+	/*
+	 * Subtle grid overlay on the page background (Req 10.1): two repeating
+	 * linear gradients draw 1px grid lines in the theme grid-line tint over the
+	 * background color. Purely decorative background — no layout impact, fixed so
+	 * it does not scroll, and sourced from a theme token only (no hardcoded
+	 * colors, Req 10.3).
+	 */
+	background-image:
+		linear-gradient(to right, var(--color-grid-line) 1px, transparent 1px),
+		linear-gradient(to bottom, var(--color-grid-line) 1px, transparent 1px);
+	background-size: 28px 28px;
+	background-attachment: fixed;
+	color: var(--color-text);
+	font-family: var(--font-base);
+	line-height: 1.5;
+	-webkit-text-size-adjust: 100%;
+}
+
+/*
+ * Single-column page container: full-width on mobile, capped on larger
+ * viewports (Req 9.1). Mobile-first — the cap is a max-width, not a fixed one,
+ * so it never forces horizontal scrolling on small screens.
+ */
+.app-container {
+	width: 100%;
+	max-width: 48rem; /* ~768px */
+	margin-inline: auto;
+	padding-inline: 1rem;
+	display: flex;
+	flex-direction: column;
+	gap: 1rem;
+}
+
+/*
+ * Reusable interactive control base: every claim control meets the 44×44px
+ * minimum touch target (Req 9.2). Applied to buttons and anchor controls.
+ */
+.control,
+button.control,
+a.control {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 44px;
+	min-width: 44px;
+	padding-inline: 1rem;
+	border: none;
+	border-radius: 0.5rem;
+	background-color: var(--color-accent);
+	color: var(--color-surface);
+	font-family: inherit;
+	font-size: 1rem;
+	line-height: 1;
+	cursor: pointer;
+	text-decoration: none;
+}
+
+.control:disabled {
+	opacity: 0.6;
+	cursor: not-allowed;
+}
+
+/*
+ * Native form controls should also clear the 44px touch target by default
+ * (Req 9.2), without forcing authors to add a class to every input.
+ */
+input,
+select,
+textarea {
+	min-height: 44px;
+	font-family: inherit;
+	font-size: 1rem;
+	max-width: 100%;
+}
+
+/* Media never forces horizontal overflow on mobile (Req 9.3). */
+img,
+svg,
+video {
+	max-width: 100%;
+	height: auto;
+}
+
+/* Content sits above the page-background grid. */
+.app-container,
+.app-header {
+	position: relative;
+	z-index: 1;
+}
+/*
+ ---break---
+ */
+:root {
+	--background: oklch(1 0 0);
+	--foreground: oklch(0.145 0 0);
+	--card: oklch(1 0 0);
+	--card-foreground: oklch(0.145 0 0);
+	--popover: oklch(1 0 0);
+	--popover-foreground: oklch(0.145 0 0);
+	--primary: oklch(0.841 0.238 128.85);
+	--primary-foreground: oklch(0.405 0.101 131.063);
+	--secondary: oklch(0.967 0.001 286.375);
+	--secondary-foreground: oklch(0.21 0.006 285.885);
+	--muted: oklch(0.97 0 0);
+	--muted-foreground: oklch(0.556 0 0);
+	--accent: oklch(0.97 0 0);
+	--accent-foreground: oklch(0.205 0 0);
+	--destructive: oklch(0.577 0.245 27.325);
+	--border: oklch(0.922 0 0);
+	--input: oklch(0.922 0 0);
+	--ring: oklch(0.708 0 0);
+	--chart-1: oklch(0.897 0.196 126.665);
+	--chart-2: oklch(0.768 0.233 130.85);
+	--chart-3: oklch(0.648 0.2 131.684);
+	--chart-4: oklch(0.532 0.157 131.589);
+	--chart-5: oklch(0.453 0.124 130.933);
+	--radius: 0.625rem;
+	--sidebar: oklch(0.985 0 0);
+	--sidebar-foreground: oklch(0.145 0 0);
+	--sidebar-primary: oklch(0.648 0.2 131.684);
+	--sidebar-primary-foreground: oklch(0.986 0.031 120.757);
+	--sidebar-accent: oklch(0.97 0 0);
+	--sidebar-accent-foreground: oklch(0.205 0 0);
+	--sidebar-border: oklch(0.922 0 0);
+	--sidebar-ring: oklch(0.708 0 0);
+}
+/*
+ ---break---
+ */
+.dark {
+	--background: oklch(0.145 0 0);
+	--foreground: oklch(0.985 0 0);
+	--card: oklch(0.205 0 0);
+	--card-foreground: oklch(0.985 0 0);
+	--popover: oklch(0.205 0 0);
+	--popover-foreground: oklch(0.985 0 0);
+	--primary: oklch(0.768 0.233 130.85);
+	--primary-foreground: oklch(0.405 0.101 131.063);
+	--secondary: oklch(0.274 0.006 286.033);
+	--secondary-foreground: oklch(0.985 0 0);
+	--muted: oklch(0.269 0 0);
+	--muted-foreground: oklch(0.708 0 0);
+	--accent: oklch(0.269 0 0);
+	--accent-foreground: oklch(0.985 0 0);
+	--destructive: oklch(0.704 0.191 22.216);
+	--border: oklch(1 0 0 / 10%);
+	--input: oklch(1 0 0 / 15%);
+	--ring: oklch(0.556 0 0);
+	--chart-1: oklch(0.897 0.196 126.665);
+	--chart-2: oklch(0.768 0.233 130.85);
+	--chart-3: oklch(0.648 0.2 131.684);
+	--chart-4: oklch(0.532 0.157 131.589);
+	--chart-5: oklch(0.453 0.124 130.933);
+	--sidebar: oklch(0.205 0 0);
+	--sidebar-foreground: oklch(0.985 0 0);
+	--sidebar-primary: oklch(0.768 0.233 130.85);
+	--sidebar-primary-foreground: oklch(0.274 0.072 132.109);
+	--sidebar-accent: oklch(0.269 0 0);
+	--sidebar-accent-foreground: oklch(0.985 0 0);
+	--sidebar-border: oklch(1 0 0 / 10%);
+	--sidebar-ring: oklch(0.556 0 0);
+}
+/*
+ ---break---
+ */
+@layer base {
+	* {
+		@apply border-border outline-ring/50;
+	}
+	body {
+		@apply bg-background text-foreground;
+	}
+	html {
+		@apply font-sans;
+	}
+}
+
+/*
+ * CHRISTMAS THEME — a full copy of layout.css plus the overrides below.
+ *
+ * To activate: rename files in src/routes/ so this one becomes the active
+ * stylesheet (which +layout.svelte imports as ./layout.css):
+ *   -> christmas:  mv layout.css layout.default.css && mv layout.christmas.css layout.css
+ *   -> default:    mv layout.css layout.christmas.css && mv layout.default.css layout.css
+ *
+ * Muted dark mode that keeps the club branding (pool purple lightened for
+ * dark). Appended at the end of the file, so these :root/.cover rules win by
+ * cascade order over the @theme tokens and the imported shadcn variables.
+ */
+:root {
+	/* App semantic tokens */
+	--color-background: #101318; /* muted near-black */
+	--color-surface: #181c22; /* card surface */
+	--color-text: #e8eaef;
+	--color-ink: #eef0f4; /* headings + CTA fill */
+	--color-ink-hover: #ffffff;
+	--color-nav-text: #a7b0bf;
+	--color-nav-text-hover: #e8eaef;
+	--color-header-bg: #101318;
+	--color-header-border: #262b33;
+	--color-header-cta-text: #16181d; /* dark text on the light CTA */
+	--color-border: #262b33;
+	--color-muted: #9aa3b2;
+	--color-accent: #12b5cf; /* club teal, brightened for dark */
+	--color-accent-alt: #6fa8c9;
+	--color-danger: #e5645a;
+	--color-success: #3ddc84;
+	--color-warning: #fbbf4d;
+	/* Club brand kept: the pool purple, lightened for dark surfaces. */
+	--color-brand: #714dc1;
+	--color-brand-hover: #8a6ad9;
+	--color-brand-soft: rgb(113 77 193 / 0.18); /* translucent purple tint on dark */
+	--color-on-brand: #ffffff;
+
+	/* Raw shadcn variables (base layer + shadcn components) */
+	--background: #101318;
+	--foreground: #e8eaef;
+	--card: #181c22;
+	--card-foreground: #e8eaef;
+	--popover: #181c22;
+	--popover-foreground: #e8eaef;
+	--primary: #714dc1;
+	--primary-foreground: #ffffff;
+	--secondary: #22262e;
+	--secondary-foreground: #e8eaef;
+	--muted: #22262e;
+	--muted-foreground: #9aa3b2;
+	--accent: #22262e;
+	--accent-foreground: #e8eaef;
+	--destructive: #e5645a;
+	--border: #262b33;
+	--input: #2b313b;
+	--ring: #714dc1;
+}
+
+/*
+ * Keep the cover thumbnail looking exactly like in the default (light) theme:
+ * white card + light border + the light-theme halftone ink. The halftone
+ * canvas resolves var(--color-surface)/var(--color-brand-hover) against its
+ * own element, so it inherits these overrides.
+ */
+.cover {
+	--color-surface: #ffffff;
+	--color-border: #e6eaed;
+	--color-brand-hover: #714dc1; /* default-theme ink colour */
+}
