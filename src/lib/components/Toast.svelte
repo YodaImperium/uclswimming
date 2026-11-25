@@ -67,17 +67,17 @@
 		gap: 0.25rem;
 		background-color: var(--color-surface);
 		color: var(--color-text);
-		border: 1px solid var(--color-header-border);
-		border-left: 4px solid var(--color-nav-text);
-		box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+		border: 1px solid var(--color-border);
+		border-left: 4px solid var(--color-muted);
+		box-shadow: var(--shadow-toast);
 	}
 
 	.toast-success {
-		border-left-color: var(--color-accent);
+		border-left-color: var(--color-success);
 	}
 
 	.toast-warning {
-		border-left-color: var(--color-mistral-primary);
+		border-left-color: var(--color-warning);
 	}
 
 	.toast-error {
@@ -94,7 +94,7 @@
 
 	.toast-body {
 		font-size: 0.8125rem;
-		color: var(--color-nav-text);
+		color: var(--color-muted);
 	}
 
 	.toast-body :global(a),

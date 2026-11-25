@@ -177,9 +177,10 @@
 
 		<header class="event-hero">
 			<div class="event-info">
-			<h1 class="event-title">Fitness Squad</h1>
-			<p class="event-meta">Sign up for this week’s swims</p>
-			<p class="event-count">{totalSignedUp} of {totalSpots} spots taken this week</p>
+			<h1 class="event-title">Fitness Squad Sessions</h1>
+			<p class="event-meta">
+				Sign up for this week’s swims · {totalSignedUp} of {totalSpots} spots taken
+			</p>
 			{#if signedIn}
 				<p class="signed-in" aria-live="polite">
 					Signed in as <strong>{signedIn.displayName}</strong>
@@ -296,10 +297,10 @@
 	/* Luma-style cover image at the top of the sign-up page. */
 	.cover {
 		width: 100%;
-		border-radius: 0.75rem;
+		border-radius: 0.5rem;
 		overflow: hidden;
-		border: 1px solid var(--color-header-border);
-		box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+		border: 1px solid var(--color-border);
+		box-shadow: var(--shadow-card);
 	}
 
 	.cover-img {
@@ -370,7 +371,7 @@
 
 	.event-title {
 		margin: 0;
-		font-size: 1.5rem;
+		font-size: 2rem;
 		font-weight: 700;
 		letter-spacing: -0.02em;
 		color: var(--color-ink);
@@ -380,21 +381,18 @@
 	.event-meta {
 		margin: 0;
 		font-size: 0.9375rem;
-		color: var(--color-nav-text);
+		color: var(--color-muted);
 	}
 
-	.event-count {
-		margin: 0.125rem 0 0;
-		font-size: 0.8125rem;
-		font-weight: 600;
-		color: var(--color-text);
-		opacity: 0.7;
-	}
-
+	/* Signed-in state as a small brand-tinted chip, not a text line. */
 	.signed-in {
-		margin: 0.375rem 0 0;
+		margin: 0.5rem 0 0;
+		align-self: flex-start;
 		font-size: 0.8125rem;
-		color: var(--color-accent-alt);
+		color: var(--color-brand);
+		background-color: var(--color-brand-soft);
+		padding: 0.25rem 0.75rem;
+		border-radius: 999px;
 	}
 
 	/* Countdown inside the "spot reserved" toast. */
@@ -402,7 +400,7 @@
 		font-size: 2.5rem;
 		font-weight: 700;
 		font-variant-numeric: tabular-nums;
-		color: var(--color-mistral-primary);
+		color: var(--color-brand);
 		letter-spacing: 0.02em;
 		line-height: 1;
 		text-align: center;
@@ -417,8 +415,8 @@
 		padding-inline: 1.25rem;
 		border: none;
 		border-radius: 0;
-		background-color: var(--color-ink);
-		color: var(--color-header-cta-text);
+		background-color: var(--color-brand);
+		color: var(--color-on-brand);
 		font-family: inherit;
 		font-size: 0.9375rem;
 		font-weight: 500;
@@ -428,11 +426,11 @@
 	}
 
 	.btn-primary:hover {
-		background-color: var(--color-ink-hover);
+		background-color: var(--color-brand-hover);
 	}
 
 	.btn-primary:focus-visible {
-		outline: 2px solid var(--color-ink);
+		outline: 2px solid var(--color-brand);
 		outline-offset: 2px;
 	}
 
@@ -441,7 +439,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.875rem;
-		border-top: 1px solid var(--color-header-border);
+		border-top: 1px solid var(--color-border);
 		padding-top: 1.25rem;
 	}
 
@@ -459,17 +457,16 @@
 		width: 3.5rem;
 		height: 3.5rem;
 		flex-shrink: 0;
-		background-color: var(--color-surface);
-		border: 1px solid var(--color-header-border);
-		border-radius: 0.75rem;
-		box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+		background-color: var(--color-brand-soft);
+		border: 1px solid var(--color-border);
+		border-radius: 0.5rem;
 	}
 
 	.date-month {
 		font-size: 0.625rem;
 		font-weight: 700;
 		letter-spacing: 0.08em;
-		color: var(--color-mistral-primary);
+		color: var(--color-brand);
 		line-height: 1;
 	}
 
@@ -499,7 +496,7 @@
 	.swim-time {
 		margin: 0;
 		font-size: 0.875rem;
-		color: var(--color-nav-text);
+		color: var(--color-muted);
 	}
 
 	/*
@@ -515,8 +512,7 @@
 
 	.empty-state {
 		margin: 0;
-		color: var(--color-text);
-		opacity: 0.75;
+		color: var(--color-muted);
 		font-style: italic;
 	}
 </style>

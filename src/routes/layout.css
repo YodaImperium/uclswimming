@@ -19,15 +19,16 @@
  */
 
 @theme {
-	--color-background: #eaf6fb; /* pale aqua */
+	--color-background: #f4f9fb; /* near-white with an aqua hint */
 	--color-surface: #ffffff; /* primary surface */
 	--color-accent: #0097b2; /* teal / cyan accent */
 	--color-text: #06323d; /* deep water text */
 	--color-accent-alt: #2a6f97; /* secondary blue */
 	--color-danger: #c1452b; /* coral / danger */
-	/* Faint grid-line tint for the page-background grid overlay. A low-alpha
-	 * form of the teal accent so the grid stays theme-driven (Req 10.1/10.3). */
-	--color-grid-line: rgba(0, 151, 178, 0.06);
+	/* Faint grid-line tint for the page-background grid overlay: a low-alpha
+	 * form of the brand colour (derived, so re-skinning --color-brand re-tints
+	 * the grid automatically). Req 10.1/10.3. */
+	--color-grid-line: color-mix(in srgb, var(--color-brand) 7%, transparent);
 
 	/*
 	 * Mistral-style header tokens. Inspired by the mistral.ai top navigation:
@@ -43,6 +44,32 @@
 	--color-nav-text: #4a4a4a; /* slate, nav links */
 	--color-nav-text-hover: #1f1f1f; /* ink on hover */
 	--color-header-cta-text: #ffffff; /* on-dark, text on ink button */
+
+	/*
+	 * Semantic brand tokens — the small re-skinnable set. To fit the club
+	 * palette, edit ONLY these (and optionally --color-background) in this
+	 * @theme block and the mirror in src/lib/theme/tokens.ts; every component
+	 * then picks the new palette up without markup changes (Req 10.4).
+	 *
+	 * Defaults are a deep pool blue that harmonizes with the pale aqua page
+	 * background: brand = primary interactive colour, brand-hover = pressed/
+	 * hover, brand-soft = tinted surface for pills/badges, on-brand = text
+	 * sitting on a filled brand surface.
+	 */
+	--color-brand: #2d214f; /* club primary — CTAs, key accents */
+	--color-brand-hover: #714dc1; /* brand, hover/pressed state */
+	--color-brand-soft: #e9d8fe; /* brand tint — pills, badges, highlights */
+	--color-on-brand: #ffffff; /* text on a filled brand surface */
+	/* Semantic neutrals (separate from the header-specific names above). */
+	--color-border: #e6eaed; /* hairline borders on cards, dialogs, toasts */
+	--color-muted: #5b6b73; /* secondary / muted text */
+	/* Semantic status colours for toasts, errors, badges. */
+	--color-success: #157f3d;
+	--color-warning: #b45309;
+	/* Elevation scale. */
+	--shadow-card: 0 1px 2px rgb(0 0 0 / 0.05);
+	--shadow-pop: 0 16px 48px rgb(0 0 0 / 0.18);
+	--shadow-toast: 0 8px 24px rgb(0 0 0 / 0.12);
 
 	/*
 	 * Mistral sunset palette — the signature gradient stripe that closes every

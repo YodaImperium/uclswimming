@@ -51,6 +51,28 @@ export interface Theme {
 	colorNavTextHover: string;
 	/** White text on dark CTA button. */
 	colorHeaderCtaText: string;
+	/** Club primary — CTAs and key accents (the main re-skin variable). */
+	colorBrand: string;
+	/** Brand colour, hover/pressed state. */
+	colorBrandHover: string;
+	/** Brand tint — pills, badges, highlighted surfaces. */
+	colorBrandSoft: string;
+	/** Text on a filled brand surface. */
+	colorOnBrand: string;
+	/** Hairline borders on cards, dialogs, toasts. */
+	colorBorder: string;
+	/** Secondary / muted text. */
+	colorMuted: string;
+	/** Success status colour. */
+	colorSuccess: string;
+	/** Warning status colour. */
+	colorWarning: string;
+	/** Card elevation. */
+	shadowCard: string;
+	/** Dialog / pop-up elevation. */
+	shadowPop: string;
+	/** Toast elevation. */
+	shadowToast: string;
 	/** Mistral saturated orange — primary CTA / sunset stripe. */
 	colorMistralPrimary: string;
 	/** Mistral deep orange — pressed state. */
@@ -81,7 +103,7 @@ export interface Theme {
 }
 
 export const theme: Theme = {
-	colorBackground: '#eaf6fb', // pale aqua
+	colorBackground: '#f4f9fb', // near-white with an aqua hint
 	colorSurface: '#ffffff', // primary surface
 	colorAccent: '#0097b2', // teal / cyan accent
 	colorText: '#06323d', // deep water text
@@ -95,6 +117,17 @@ export const theme: Theme = {
 	colorNavText: '#4a4a4a', // slate nav links
 	colorNavTextHover: '#1f1f1f', // ink on nav hover
 	colorHeaderCtaText: '#ffffff', // white text on dark CTA
+	colorBrand: '#0b5d8a', // club primary (deep pool blue)
+	colorBrandHover: '#094a6e', // brand hover/pressed
+	colorBrandSoft: '#e3eef5', // brand tint for pills/badges
+	colorOnBrand: '#ffffff', // text on filled brand
+	colorBorder: '#e6eaed', // hairline borders
+	colorMuted: '#5b6b73', // muted text
+	colorSuccess: '#157f3d',
+	colorWarning: '#b45309',
+	shadowCard: '0 1px 2px rgb(0 0 0 / 0.05)',
+	shadowPop: '0 16px 48px rgb(0 0 0 / 0.18)',
+	shadowToast: '0 8px 24px rgb(0 0 0 / 0.12)',
 	colorMistralPrimary: '#fa520f', // saturated orange primary
 	colorMistralPrimaryDeep: '#cc3a05', // deep orange pressed
 	colorMistralFlame: '#fb6424', // flame
