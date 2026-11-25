@@ -40,7 +40,7 @@
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
 	// Pixel-snow overlay on this page only — flip to false after the holidays.
-	const snow = false;
+	const snow = true;
 
 	const EXPIRY_MESSAGE =
 		'Your reservation expired because authentication was not completed in time.';
