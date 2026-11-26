@@ -9,6 +9,7 @@
 	import { enhance } from '$app/forms';
 	import AttendeeRow from './AttendeeRow.svelte';
 	import Button from './Button.svelte';
+	import Input from '#lib/components/ui/input/input.svelte';
 
 	let {
 		lane,
@@ -156,10 +157,10 @@
 		{/if}
 		<div class="add-row">
 			<div class="search-wrap">
-				<input
+				<Input
 					type="text"
 					name="displayName"
-					maxlength="80"
+					maxlength={80}
 					placeholder="Search a member… or type a guest name"
 					bind:value={search}
 					oninput={onSearchInput}
@@ -169,6 +170,7 @@
 					aria-invalid={displayNameError ? 'true' : undefined}
 					aria-label="Search a member or type a display name to add to {lane.name}"
 					autocomplete="off"
+					class="min-h-11 text-sm"
 				/>
 				{#if showHits && hits.length > 0}
 					<ul class="hits" role="listbox" aria-label="Matching members">
@@ -202,18 +204,18 @@
 		flex-direction: column;
 		gap: 0.625rem;
 		background-color: var(--color-surface);
-		border: 1px solid var(--color-header-border);
+		border: 1px solid var(--color-border);
 		border-radius: 0.75rem;
 		padding: 1rem;
-		box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+		box-shadow: var(--shadow-card);
 		transition: border-color 0.15s ease, box-shadow 0.15s ease;
 		min-height: 8rem;
 	}
 
 	.lane-column.drag-over {
-		border-color: var(--color-mistral-primary);
+		border-color: var(--color-brand);
 		border-style: dashed;
-		box-shadow: 0 0 0 3px rgb(250 82 15 / 0.12);
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-brand) 16%, transparent);
 	}
 
 	.lane-col-head {
@@ -234,8 +236,8 @@
 	.lane-col-count {
 		font-size: 0.75rem;
 		font-weight: 600;
-		color: var(--color-nav-text);
-		background-color: var(--color-header-border);
+		color: var(--color-brand);
+		background-color: var(--color-brand-soft);
 		padding: 0.15rem 0.5rem;
 		border-radius: 999px;
 		font-variant-numeric: tabular-nums;
@@ -261,17 +263,17 @@
 	.lane-empty {
 		margin: 0;
 		padding: 0.75rem;
-		border: 1px dashed var(--color-header-border);
+		border: 1px dashed var(--color-border);
 		border-radius: 0.5rem;
 		font-size: 0.8125rem;
-		color: var(--color-nav-text);
+		color: var(--color-muted);
 		text-align: center;
 	}
 
 	.lane-available {
 		margin: 0;
 		font-size: 0.75rem;
-		color: var(--color-nav-text);
+		color: var(--color-muted);
 	}
 
 	.lane-full-label {
@@ -284,7 +286,7 @@
 	.add-form {
 		margin-top: auto;
 		padding-top: 0.625rem;
-		border-top: 1px solid var(--color-header-border);
+		border-top: 1px solid var(--color-border);
 	}
 
 	.add-row {
@@ -309,9 +311,9 @@
 		margin: 0;
 		padding: 0.25rem;
 		background-color: var(--color-surface);
-		border: 1px solid var(--color-header-border);
+		border: 1px solid var(--color-border);
 		border-radius: 0.5rem;
-		box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+		box-shadow: var(--shadow-pop);
 		max-height: 14rem;
 		overflow-y: auto;
 	}
@@ -332,13 +334,13 @@
 	}
 
 	.hit:hover {
-		background-color: var(--color-header-border);
+		background-color: var(--color-brand-soft);
 	}
 
 	.picked {
 		margin: 0.35rem 0 0;
 		font-size: 0.8125rem;
-		color: var(--color-nav-text);
+		color: var(--color-muted);
 	}
 
 	.linklike {
@@ -347,27 +349,9 @@
 		padding: 0;
 		margin-left: 0.375rem;
 		font: inherit;
-		color: var(--color-mistral-primary);
+		color: var(--color-brand);
 		text-decoration: underline;
 		cursor: pointer;
-	}
-
-	.add-row input {
-		flex: 1 1 auto;
-		min-width: 0;
-		min-height: 40px;
-		border: 1px solid var(--color-header-border);
-		border-radius: 0;
-		padding-inline: 0.625rem;
-		background-color: var(--color-surface);
-		color: var(--color-text);
-		font-family: inherit;
-		font-size: 0.875rem;
-	}
-
-	.add-row input:focus-visible {
-		outline: 2px solid var(--color-ink);
-		outline-offset: 1px;
 	}
 
 	.field-error {

@@ -17,6 +17,11 @@
 	import Button from '#lib/components/Button.svelte';
 	import Card from '#lib/components/Card.svelte';
 	import FormField from '#lib/components/FormField.svelte';
+	import Input from '#lib/components/ui/input/input.svelte';
+	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.js';
+	import IconAlertTriangle from '@tabler/icons-svelte/icons/alert-triangle';
+	import IconPlus from '@tabler/icons-svelte/icons/plus';
+	import IconTrash from '@tabler/icons-svelte/icons/trash';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -79,7 +84,11 @@
 	</AdminActions>
 
 	{#if fieldErrors.lanes}
-		<p class="banner-error" role="alert">{fieldErrors.lanes}</p>
+		<Alert variant="destructive" class="text-sm">
+			<IconAlertTriangle aria-hidden="true" />
+			<AlertTitle>Could not save lanes</AlertTitle>
+			<AlertDescription>{fieldErrors.lanes}</AlertDescription>
+		</Alert>
 	{/if}
 
 	<Card>
@@ -91,19 +100,20 @@
 					<li class="lane-row">
 						<div class="name-field">
 							<FormField id="lane-name-{index}" label="Lane name" error={fieldErrors[`lanes[${index}].name`]}>
-								<input
+								<Input
 									id="lane-name-{index}"
 									type="text"
 									bind:value={row.name}
-									maxlength="40"
+									maxlength={40}
 									aria-invalid={fieldErrors[`lanes[${index}].name`] ? 'true' : undefined}
+									class="min-h-11 text-sm"
 								/>
 							</FormField>
 						</div>
 
 						<div class="count-field">
 							<FormField id="lane-spots-{index}" label="Spots" error={fieldErrors[`lanes[${index}].spotCount`]}>
-								<input
+								<Input
 									id="lane-spots-{index}"
 									type="number"
 									min="1"
@@ -111,6 +121,7 @@
 									step="1"
 									bind:value={row.spotCount}
 									aria-invalid={fieldErrors[`lanes[${index}].spotCount`] ? 'true' : undefined}
+									class="min-h-11 text-sm"
 								/>
 							</FormField>
 						</div>
@@ -120,14 +131,14 @@
 							onclick={() => removeRow(index)}
 							disabled={rows.length <= 1}
 						>
-							Remove
+							<IconTrash aria-hidden="true" /> Remove
 						</Button>
 					</li>
 				{/each}
 			</ul>
 
 			<div class="actions-row">
-				<Button variant="ghost" onclick={addRow}>Add lane</Button>
+				<Button variant="ghost" onclick={addRow}><IconPlus aria-hidden="true" /> Add lane</Button>
 				<Button type="submit">Save lanes</Button>
 			</div>
 		</form>
@@ -143,18 +154,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 1.5rem;
-	}
-
-	.banner-error {
-		margin: 0;
-		padding: 0.75rem 1rem;
-		background-color: var(--color-surface);
-		border: 1px solid var(--color-header-border);
-		border-left: 4px solid var(--color-danger);
-		border-radius: 0.5rem;
-		color: var(--color-danger);
-		font-weight: 600;
-		font-size: 0.9375rem;
 	}
 
 	.form {
@@ -177,7 +176,7 @@
 		flex-wrap: wrap;
 		align-items: flex-end;
 		gap: 0.75rem;
-		border-bottom: 1px solid var(--color-header-border);
+		border-bottom: 1px solid var(--color-border);
 		padding-bottom: 0.875rem;
 	}
 
@@ -189,23 +188,6 @@
 	.count-field {
 		flex: 1 1 6rem;
 		min-width: 0;
-	}
-
-	input {
-		width: 100%;
-		min-height: 44px;
-		border: 1px solid var(--color-header-border);
-		border-radius: 0;
-		padding-inline: 0.75rem;
-		background-color: var(--color-surface);
-		color: var(--color-text);
-		font-family: inherit;
-		font-size: 0.9375rem;
-	}
-
-	input:focus-visible {
-		outline: 2px solid var(--color-ink);
-		outline-offset: 1px;
 	}
 
 	.actions-row {

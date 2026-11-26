@@ -14,6 +14,10 @@
 	import Button from '#lib/components/Button.svelte';
 	import Card from '#lib/components/Card.svelte';
 	import FormField from '#lib/components/FormField.svelte';
+	import Input from '#lib/components/ui/input/input.svelte';
+	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.js';
+	import IconAlertTriangle from '@tabler/icons-svelte/icons/alert-triangle';
+	import IconCalendarPlus from '@tabler/icons-svelte/icons/calendar-plus';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -63,17 +67,23 @@
 					{/if}
 				</ul>
 				{#if defaultsMessage}
-					<p class="form-error" role="alert">{defaultsMessage}</p>
+					<Alert variant="destructive" class="text-sm">
+						<IconAlertTriangle aria-hidden="true" />
+						<AlertTitle>Could not create</AlertTitle>
+						<AlertDescription>{defaultsMessage}</AlertDescription>
+					</Alert>
 				{/if}
-				<Button type="submit">Create next week with defaults</Button>
+				<Button type="submit"><IconCalendarPlus aria-hidden="true" /> Create next week with defaults</Button>
 			</form>
 		</Card>
 	{:else if defaultsError}
 		<Card>
 			<h2 class="card-title">Next week (from defaults)</h2>
-			<p class="form-error" role="alert">
-				The defaults file is invalid: {defaultsError}
-			</p>
+			<Alert variant="destructive" class="mt-3 text-sm">
+				<IconAlertTriangle aria-hidden="true" />
+				<AlertTitle>Defaults invalid</AlertTitle>
+				<AlertDescription>The defaults file is invalid: {defaultsError}</AlertDescription>
+			</Alert>
 		</Card>
 	{/if}
 
@@ -85,27 +95,29 @@
 			</p>
 			<div class="field-row">
 				<FormField id="releaseDate" label="Release date" error={fieldErrors.releaseTime}>
-					<input
+					<Input
 						id="releaseDate"
 						name="releaseDate"
 						type="date"
 						required
 						value={values?.releaseDate ?? ''}
 						aria-invalid={fieldErrors.releaseTime ? 'true' : undefined}
+						class="min-h-11 text-sm"
 					/>
 				</FormField>
 				<FormField id="releaseTime" label="Release time" error={fieldErrors.releaseTime}>
-					<input
+					<Input
 						id="releaseTime"
 						name="releaseTime"
 						type="time"
 						required
 						value={values?.releaseTime ?? ''}
 						aria-invalid={fieldErrors.releaseTime ? 'true' : undefined}
+						class="min-h-11 text-sm"
 					/>
 				</FormField>
 			</div>
-			<Button type="submit">Create week</Button>
+			<Button type="submit"><IconCalendarPlus aria-hidden="true" /> Create week</Button>
 		</form>
 	</Card>
 </main>
@@ -130,7 +142,7 @@
 	.field-hint {
 		margin: 0;
 		font-size: 0.875rem;
-		color: var(--color-nav-text);
+		color: var(--color-muted);
 	}
 
 	.card-title {
@@ -150,17 +162,12 @@
 		color: var(--color-text);
 	}
 
-	.form-error {
-		margin: 0;
-		font-size: 0.875rem;
-		font-weight: 600;
-		color: var(--color-danger);
-	}
-
 	code {
 		font-size: 0.8125rem;
-		background-color: var(--color-header-border);
+		background-color: var(--color-border);
+		color: var(--color-muted);
 		padding: 0.1rem 0.3rem;
+		border-radius: 0.25rem;
 	}
 
 	.field-row {
@@ -171,22 +178,5 @@
 
 	.field-row > :global(.form-field) {
 		flex: 1 1 10rem;
-	}
-
-	input {
-		width: 100%;
-		min-height: 44px;
-		border: 1px solid var(--color-header-border);
-		border-radius: 0;
-		padding-inline: 0.75rem;
-		background-color: var(--color-surface);
-		color: var(--color-text);
-		font-family: inherit;
-		font-size: 0.9375rem;
-	}
-
-	input:focus-visible {
-		outline: 2px solid var(--color-ink);
-		outline-offset: 1px;
 	}
 </style>

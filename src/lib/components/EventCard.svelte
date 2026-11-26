@@ -1,91 +1,84 @@
 <!--
-	EventCard — one sign-up week in the admin index list. Shows the date range,
-	swim count, release time, and a Manage link. Clicking the card navigates to
-	the management page. Theme tokens only (Req 10.3).
+	EventCard — one sign-up week in the admin index list, built on the
+	shadcn-svelte Item rendered as a whole-row link (the `child` snippet puts
+	the item classes on the <a>). Left: a brand-soft date block for the first
+	swim day (or a calendar icon when the week has no swims yet). Middle:
+	title, optional description, optional badges. Right: a chevron.
+	Clicking navigates to the week's management page. Theme tokens only
+	(Req 10.3).
 -->
 <script lang="ts">
+	import type { Snippet } from 'svelte';
+	import {
+		Item,
+		ItemActions,
+		ItemContent,
+		ItemDescription,
+		ItemMedia,
+		ItemTitle
+	} from '#lib/components/ui/item/index.js';
+	import IconChevronRight from '@tabler/icons-svelte/icons/chevron-right';
+	import IconCalendarOff from '@tabler/icons-svelte/icons/calendar-off';
+	import { cn } from '#lib/utils.js';
+
 	let {
 		title,
-		subtitle,
-		meta,
-		href
+		href,
+		date = null,
+		description,
+		badges,
+		class: className = ''
 	}: {
 		title: string;
-		subtitle: string;
-		meta: string;
 		href: string;
+		/** First swim day as a { month, day } block, or null for no swims yet. */
+		date?: { month: string; day: string } | null;
+		description?: string;
+		badges?: Snippet;
+		class?: string;
 	} = $props();
 </script>
 
-<a class="event-card" {href}>
-	<div class="event-card-main">
-		<p class="event-card-title">{title}</p>
-		<p class="event-card-sub">{subtitle}</p>
-		<p class="event-card-meta">{meta}</p>
-	</div>
-	<span class="event-card-cta" aria-hidden="true">Manage →</span>
-</a>
-
-<style>
-	.event-card {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 1rem;
-		background-color: var(--color-surface);
-		border: 1px solid var(--color-header-border);
-		border-radius: 0.75rem;
-		padding: 1.125rem 1.25rem;
-		text-decoration: none;
-		color: inherit;
-		box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
-		transition: box-shadow 0.15s ease, border-color 0.15s ease;
-		min-height: 44px;
-	}
-
-	.event-card:hover {
-		border-color: var(--color-mistral-primary);
-		box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
-	}
-
-	.event-card:focus-visible {
-		outline: 2px solid var(--color-ink);
-		outline-offset: 2px;
-	}
-
-	.event-card-main {
-		display: flex;
-		flex-direction: column;
-		gap: 0.125rem;
-		min-width: 0;
-	}
-
-	.event-card-title {
-		margin: 0;
-		font-size: 1.0625rem;
-		font-weight: 600;
-		color: var(--color-ink);
-		letter-spacing: -0.01em;
-	}
-
-	.event-card-sub {
-		margin: 0;
-		font-size: 0.8125rem;
-		font-weight: 500;
-		color: var(--color-accent-alt);
-	}
-
-	.event-card-meta {
-		margin: 0;
-		font-size: 0.8125rem;
-		color: var(--color-nav-text);
-	}
-
-	.event-card-cta {
-		flex-shrink: 0;
-		font-size: 0.875rem;
-		font-weight: 600;
-		color: var(--color-mistral-primary);
-		white-space: nowrap;
-	}
-</style>
+<Item
+	variant="outline"
+	class={cn('rounded-xl gap-3.5 px-4 py-3.5 [a]:hover:bg-brand-soft', className)}
+>
+	{#snippet child({ props })}
+		<a {...props} {href}>
+			<ItemMedia>
+				{#if date}
+					<span
+						class="flex size-14 shrink-0 flex-col items-center justify-center rounded-lg bg-brand-soft"
+						aria-hidden="true"
+					>
+						<span class="text-[0.625rem] leading-none font-bold tracking-[0.08em] text-brand"
+							>{date.month}</span
+						>
+						<span class="text-xl leading-[1.2] font-bold text-ink tabular-nums">{date.day}</span>
+					</span>
+				{:else}
+					<span
+						class="flex size-14 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand [&_svg:not([class*='size-'])]:size-6"
+						aria-hidden="true"
+					>
+						<IconCalendarOff />
+					</span>
+				{/if}
+			</ItemMedia>
+			<ItemContent class="gap-0.5">
+				<ItemTitle class="text-base font-semibold text-ink">{title}</ItemTitle>
+				{#if description}
+					<ItemDescription class="text-sm">{description}</ItemDescription>
+				{/if}
+				{#if badges}
+					<div class="mt-1.5 flex flex-wrap gap-1.5">
+						{@render badges()}
+					</div>
+				{/if}
+			</ItemContent>
+			<ItemActions>
+				<IconChevronRight class="size-5 text-muted" aria-hidden="true" />
+			</ItemActions>
+		</a>
+	{/snippet}
+</Item>

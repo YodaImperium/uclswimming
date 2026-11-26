@@ -61,8 +61,8 @@
 		justify-content: space-between;
 		gap: 0.5rem;
 		padding: 0.5rem 0.625rem;
-		background-color: var(--color-mistral-cream);
-		border: 1px solid var(--color-header-border);
+		background-color: var(--color-brand-soft);
+		border: 1px solid var(--color-border);
 		border-radius: 0.5rem;
 		cursor: grab;
 		transition: box-shadow 0.15s ease, border-color 0.15s ease;
@@ -74,8 +74,8 @@
 	}
 
 	.attendee-row:hover {
-		border-color: var(--color-mistral-primary);
-		box-shadow: 0 1px 4px rgb(0 0 0 / 0.08);
+		border-color: var(--color-brand);
+		box-shadow: var(--shadow-card);
 	}
 
 	.attendee-left {
@@ -99,8 +99,8 @@
 		font-weight: 700;
 		text-transform: uppercase;
 		letter-spacing: 0.05em;
-		color: var(--color-nav-text);
-		background-color: var(--color-header-border);
+		color: var(--color-on-brand);
+		background-color: var(--color-brand);
 		padding: 0.1rem 0.375rem;
 		border-radius: 0.25rem;
 		flex-shrink: 0;
@@ -114,7 +114,7 @@
 	}
 
 	.drag-hint {
-		color: var(--color-nav-text);
+		color: var(--color-muted);
 		font-size: 0.875rem;
 		line-height: 1;
 		user-select: none;

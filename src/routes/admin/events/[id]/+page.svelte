@@ -20,6 +20,14 @@
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import FormField from '#lib/components/FormField.svelte';
 	import LaneColumn from '#lib/components/LaneColumn.svelte';
+	import Input from '#lib/components/ui/input/input.svelte';
+	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.js';
+	import IconAlertTriangle from '@tabler/icons-svelte/icons/alert-triangle';
+	import IconCircleCheck from '@tabler/icons-svelte/icons/circle-check';
+	import IconShare from '@tabler/icons-svelte/icons/share';
+	import IconTrash from '@tabler/icons-svelte/icons/trash';
+	import IconEdit from '@tabler/icons-svelte/icons/edit';
+	import IconPlus from '@tabler/icons-svelte/icons/plus';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -110,6 +118,16 @@
 		return hms.slice(0, 5);
 	}
 
+	/** "YYYY-MM-DD" -> { month: 'NOV', day: '03' } for the swim card's date tile. */
+	function dateBlock(ymd: string): { month: string; day: string } {
+		const d = new Date(`${ymd}T00:00:00Z`);
+		if (isNaN(d.getTime())) return { month: '', day: '' };
+		return {
+			month: d.toLocaleDateString('en', { month: 'short', timeZone: 'UTC' }).toUpperCase(),
+			day: d.toLocaleDateString('en', { day: '2-digit', timeZone: 'UTC' })
+		};
+	}
+
 	function formatDateTime(d: Date): string {
 		if (isNaN(d.getTime())) return '';
 		// timeZone: 'UTC' — the release instant is stored as UTC and the edit
@@ -147,7 +165,9 @@
 	</PageHeader>
 
 	<AdminActions label="Week actions">
-		<Button variant="secondary" href="/admin/events/{data.week.id}/share">Share link</Button>
+		<Button variant="outline" href="/admin/events/{data.week.id}/share">
+			<IconShare aria-hidden="true" /> Share link
+		</Button>
 		<Button variant="ghost" href="/admin">Back to weeks</Button>
 		<form
 			method="POST"
@@ -161,12 +181,16 @@
 					cancel();
 			}}
 		>
-			<Button variant="danger" type="submit">Delete week</Button>
+			<Button variant="danger" type="submit"><IconTrash aria-hidden="true" /> Delete week</Button>
 		</form>
 	</AdminActions>
 
 	{#if conflictMessage}
-		<p class="banner-error" role="alert">{conflictMessage}</p>
+		<Alert variant="destructive" class="text-sm">
+			<IconAlertTriangle aria-hidden="true" />
+			<AlertTitle>Action failed</AlertTitle>
+			<AlertDescription>{conflictMessage}</AlertDescription>
+		</Alert>
 	{/if}
 
 	<!-- Edit when sign-ups open for this week. -->
@@ -177,28 +201,35 @@
 				Current release: <strong>{formatDateTime(data.week.releaseTime)}</strong>.
 			</p>
 			{#if releaseUpdated}
-				<p class="banner-ok" role="status">Release time updated.</p>
+				<Alert class="border-success/40 text-sm text-success" role="status">
+					<IconCircleCheck aria-hidden="true" />
+					<AlertDescription class="font-semibold text-success">
+						Release time updated.
+					</AlertDescription>
+				</Alert>
 			{/if}
 			<form method="POST" action="?/updateRelease" use:enhance class="add-swim-form">
 				<div class="field-row">
 					<FormField id="release-date" label="Release date" error={releaseErrors.releaseTime}>
-						<input
+						<Input
 							id="release-date"
 							name="releaseDate"
 							type="date"
 							required
 							value={releaseValues?.releaseDate ?? releaseDateValue}
 							aria-invalid={releaseErrors.releaseTime ? 'true' : undefined}
+							class="min-h-11 text-sm"
 						/>
 					</FormField>
 					<FormField id="release-time" label="Release time" error={releaseErrors.releaseTime}>
-						<input
+						<Input
 							id="release-time"
 							name="releaseTime"
 							type="time"
 							required
 							value={releaseValues?.releaseTime ?? releaseTimeValue}
 							aria-invalid={releaseErrors.releaseTime ? 'true' : undefined}
+							class="min-h-11 text-sm"
 						/>
 					</FormField>
 				</div>
@@ -208,77 +239,84 @@
 	</section>
 
 	{#if data.swims.length === 0}
-		<EmptyState message="No swims yet. Add one above to open it for sign-ups." />
+		<EmptyState message="No swims yet. Add one below to open it for sign-ups." />
 	{:else}
 		{#each data.swims as swim (swim.swimId)}
-			<section
-				class="swim"
-				aria-label="{formatDate(swim.swimDate)} at {formatTime(swim.swimTime)}"
-			>
-				<div class="swim-head">
-					<h2 class="swim-title">
-						{formatDate(swim.swimDate)}
-						<span class="swim-time">· {formatTime(swim.swimTime)}</span>
-					</h2>
-					<div class="swim-actions">
-						<Button
-							variant="secondary"
-							href="/admin/events/{data.week.id}/swims/{swim.swimId}/lanes"
-						>
-							Edit lanes
-						</Button>
-						<form
-							method="POST"
-							action="?/removeSwim"
-							use:enhance={({ cancel }) => {
-								if (
-									!confirm(
-										'Remove this swim? This removes its lanes, spots, and sign-ups. This cannot be undone.'
+			<section aria-label="{formatDate(swim.swimDate)} at {formatTime(swim.swimTime)}">
+				<Card class="gap-4">
+					<div class="swim-head">
+						<div class="swim-id">
+							<span class="date-tile" aria-hidden="true">
+								<span class="date-month">{dateBlock(swim.swimDate).month}</span>
+								<span class="date-day">{dateBlock(swim.swimDate).day}</span>
+							</span>
+							<h2 class="swim-title">
+								{formatDate(swim.swimDate)}
+								<span class="swim-time">· {formatTime(swim.swimTime)}</span>
+							</h2>
+						</div>
+						<div class="swim-actions">
+							<Button
+								variant="outline"
+								href="/admin/events/{data.week.id}/swims/{swim.swimId}/lanes"
+							>
+								<IconEdit aria-hidden="true" /> Edit lanes
+							</Button>
+							<form
+								method="POST"
+								action="?/removeSwim"
+								use:enhance={({ cancel }) => {
+									if (
+										!confirm(
+											'Remove this swim? This removes its lanes, spots, and sign-ups. This cannot be undone.'
+										)
 									)
-								)
-									cancel();
-							}}
-						>
-							<input type="hidden" name="swimId" value={swim.swimId} />
-							<Button variant="danger" type="submit">Remove swim</Button>
-						</form>
+										cancel();
+								}}
+							>
+								<input type="hidden" name="swimId" value={swim.swimId} />
+								<Button variant="danger" type="submit">
+									<IconTrash aria-hidden="true" /> Remove swim
+								</Button>
+							</form>
+						</div>
 					</div>
-				</div>
 
-				<!-- Hidden move form: drag-and-drop between lanes fills and submits this. -->
-				<form
-					method="POST"
-					action="?/moveClaim"
-					use:enhance
-					class="hidden-move-form"
-					bind:this={moveForms[swim.swimId]}
-				>
-					<input type="hidden" name="swimId" value={swim.swimId} />
-					<input type="hidden" name="claimId" value="" />
-					<input type="hidden" name="targetLaneId" value="" />
-				</form>
+					<!-- Hidden move form: drag-and-drop between lanes fills and submits this. -->
+					<form
+						method="POST"
+						action="?/moveClaim"
+						use:enhance
+						class="hidden-move-form"
+						bind:this={moveForms[swim.swimId]}
+					>
+						<input type="hidden" name="swimId" value={swim.swimId} />
+						<input type="hidden" name="claimId" value="" />
+						<input type="hidden" name="targetLaneId" value="" />
+					</form>
 
-				{#if swim.lanes.length === 0}
-					<EmptyState message="No lanes configured. Use Edit lanes to add some." />
-				{:else}
-					<div class="lane-grid">
-						{#each swim.lanes as lane (lane.laneId)}
-							{@const occs = laneOccupants(lane)}
-							<LaneColumn
-								{lane}
-								swimId={swim.swimId}
-								weekId={data.week.id}
-								availableCount={lane.spotCount - occs.length}
-								occupants={occs}
-								retainedName={retainedName}
-								displayNameError={displayNameError}
-								onDragStart={handleDragStart}
-								onDropClaim={(claimId, targetLaneId) =>
-									handleDropClaim(swim.swimId, claimId, targetLaneId)}
-							/>
-						{/each}
-					</div>
-				{/if}
+					{#if swim.lanes.length === 0}
+						<EmptyState message="No lanes configured. Use Edit lanes to add some." />
+					{:else}
+						<div class="lane-grid">
+							{#each swim.lanes as lane (lane.laneId)}
+								{@const occs = laneOccupants(lane)}
+								<LaneColumn
+									{lane}
+									swimId={swim.swimId}
+									weekId={data.week.id}
+									availableCount={lane.spotCount - occs.length}
+									occupants={occs}
+									retainedName={retainedName}
+									displayNameError={displayNameError}
+									onDragStart={handleDragStart}
+									onDropClaim={(claimId, targetLaneId) =>
+										handleDropClaim(swim.swimId, claimId, targetLaneId)}
+								/>
+							{/each}
+						</div>
+					{/if}
+				</Card>
 			</section>
 		{/each}
 	{/if}
@@ -289,27 +327,29 @@
 			<form method="POST" action="?/addSwim" use:enhance class="add-swim-form">
 				<div class="field-row">
 					<FormField id="add-swim-date" label="Date" error={addSwimErrors.swimDate}>
-						<input
+						<Input
 							id="add-swim-date"
 							name="swimDate"
 							type="date"
 							required
 							value={addSwimValues?.swimDate ?? ''}
 							aria-invalid={addSwimErrors.swimDate ? 'true' : undefined}
+							class="min-h-11 text-sm"
 						/>
 					</FormField>
 					<FormField id="add-swim-time" label="Time" error={addSwimErrors.swimTime}>
-						<input
+						<Input
 							id="add-swim-time"
 							name="swimTime"
 							type="time"
 							required
 							value={addSwimValues?.swimTime ?? ''}
 							aria-invalid={addSwimErrors.swimTime ? 'true' : undefined}
+							class="min-h-11 text-sm"
 						/>
 					</FormField>
 				</div>
-				<Button type="submit">Add swim</Button>
+				<Button type="submit"><IconPlus aria-hidden="true" /> Add swim</Button>
 			</form>
 		</Card>
 	</section>
@@ -326,34 +366,10 @@
 		gap: 1.5rem;
 	}
 
-	.banner-error {
-		margin: 0;
-		padding: 0.75rem 1rem;
-		background-color: var(--color-surface);
-		border: 1px solid var(--color-header-border);
-		border-left: 4px solid var(--color-danger);
-		border-radius: 0.5rem;
-		color: var(--color-danger);
-		font-weight: 600;
-		font-size: 0.9375rem;
-	}
-
-	.banner-ok {
-		margin: 0;
-		padding: 0.75rem 1rem;
-		background-color: var(--color-surface);
-		border: 1px solid var(--color-header-border);
-		border-left: 4px solid var(--color-accent-alt);
-		border-radius: 0.5rem;
-		color: var(--color-accent-alt);
-		font-weight: 600;
-		font-size: 0.9375rem;
-	}
-
 	.field-hint {
 		margin: 0;
 		font-size: 0.875rem;
-		color: var(--color-nav-text);
+		color: var(--color-muted);
 	}
 
 	.section {
@@ -378,36 +394,49 @@
 		flex: 1 1 8rem;
 	}
 
-	input[type='date'],
-	input[type='time'] {
-		width: 100%;
-		min-height: 44px;
-		border: 1px solid var(--color-header-border);
-		border-radius: 0;
-		padding-inline: 0.75rem;
-		background-color: var(--color-surface);
-		color: var(--color-text);
-		font-family: inherit;
-		font-size: 0.9375rem;
-	}
-
-	input:focus-visible {
-		outline: 2px solid var(--color-ink);
-		outline-offset: 1px;
-	}
-
-	.swim {
-		display: flex;
-		flex-direction: column;
-		gap: 0.875rem;
-	}
-
 	.swim-head {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.5rem 1rem;
+	}
+
+	.swim-id {
+		display: flex;
+		align-items: center;
+		gap: 0.875rem;
+		min-width: 0;
+	}
+
+	/* Date tile in the swim card header — same look as the date block on the
+	 * admin index week rows. */
+	.date-tile {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		width: 3.5rem;
+		height: 3.5rem;
+		flex-shrink: 0;
+		border-radius: 0.5rem;
+		background-color: var(--color-brand-soft);
+	}
+
+	.date-month {
+		font-size: 0.625rem;
+		font-weight: 700;
+		letter-spacing: 0.08em;
+		color: var(--color-brand);
+		line-height: 1;
+	}
+
+	.date-day {
+		font-size: 1.25rem;
+		font-weight: 700;
+		color: var(--color-ink);
+		line-height: 1.2;
+		font-variant-numeric: tabular-nums;
 	}
 
 	.swim-title {
@@ -419,7 +448,7 @@
 	}
 
 	.swim-time {
-		color: var(--color-nav-text);
+		color: var(--color-muted);
 		font-weight: 500;
 	}
 
