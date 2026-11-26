@@ -1,12 +1,17 @@
 <!--
 	Week management page (Task 5, Req 6.5; Admin Signup Management).
-	Shows the week's release time, an "add swim" form, and a section per swim.
-	Within each swim, lanes render as columns (1 on mobile, 2+ on wide screens);
-	each lane is a drop zone listing signed-up people as draggable rows with
-	actions on the right. Dragging a row onto another lane submits ?/moveClaim.
+	Shows the inline share link (copy bar, like the sign-up page), the week's
+	release time, an "add swim" form, and a card per swim with its lanes.
 
-	All admin actions (removeClaim / addManualClaim / moveClaim / addSwim /
-	removeSwim / deleteWeek) are progressive-enhancement forms via `use:enhance`.
+	Navigation away is replaced by popups: "Edit lanes" opens a Dialog with
+	the lane editor (posts to ?/replaceLanes in place); the share link is an
+	inline copy-paste bar. Every hard delete (week, swim, claim) requires
+	confirmation in an AlertDialog. Moving members between lanes via drag &
+	drop is OFF by default (better overview) and enabled with the "Move
+	members" switch; dropping a row onto another lane fills the swim's hidden
+	?/moveClaim form and submits it.
+
+	All admin actions are progressive-enhancement forms via `use:enhance`.
 	Mobile-first (Req 9); theme tokens only (Req 10.3).
 -->
 <script lang="ts">
@@ -18,16 +23,35 @@
 	import Card from '#lib/components/Card.svelte';
 	import SectionTitle from '#lib/components/SectionTitle.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
-	import FormField from '#lib/components/FormField.svelte';
 	import LaneColumn from '#lib/components/LaneColumn.svelte';
-	import Input from '#lib/components/ui/input/input.svelte';
+	import LaneEditor from '#lib/components/LaneEditor.svelte';
+	import ConfirmSubmit from '#lib/components/ConfirmSubmit.svelte';
+	import DateTimeFields from '#lib/components/DateTimeFields.svelte';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import InputGroup from '#lib/components/ui/input-group/input-group.svelte';
+	import InputGroupInput from '#lib/components/ui/input-group/input-group-input.svelte';
+	import InputGroupAddon from '#lib/components/ui/input-group/input-group-addon.svelte';
+	import InputGroupButton from '#lib/components/ui/input-group/input-group-button.svelte';
+	import {
+		Dialog,
+		DialogContent,
+		DialogDescription,
+		DialogHeader,
+		DialogTitle,
+		DialogTrigger
+	} from '#lib/components/ui/dialog/index.js';
+	import { buttonVariants } from '#lib/components/ui/button/index.js';
+	import { cn } from '#lib/utils.js';
 	import IconAlertTriangle from '@tabler/icons-svelte/icons/alert-triangle';
 	import IconCircleCheck from '@tabler/icons-svelte/icons/circle-check';
-	import IconShare from '@tabler/icons-svelte/icons/share';
 	import IconTrash from '@tabler/icons-svelte/icons/trash';
 	import IconEdit from '@tabler/icons-svelte/icons/edit';
 	import IconPlus from '@tabler/icons-svelte/icons/plus';
+	import IconCopy from '@tabler/icons-svelte/icons/copy';
+	import IconCheck from '@tabler/icons-svelte/icons/check';
+	import IconExternalLink from '@tabler/icons-svelte/icons/external-link';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -59,7 +83,7 @@
 	const releaseUpdated = $derived(
 		form && 'ok' in form && form.ok === true && 'action' in form && form.action === 'updateRelease'
 	);
-	/** Current release as YYYY-MM-DD / HH:MM for the date/time inputs. */
+	/** Current release as YYYY-MM-DD / HH:MM for the date/time picker. */
 	const releaseDateValue = $derived(data.week.releaseTime.toISOString().slice(0, 10));
 	const releaseTimeValue = $derived(data.week.releaseTime.toISOString().slice(11, 16));
 
@@ -75,11 +99,42 @@
 			: ''
 	);
 
+	// --- Edit-lanes dialog ---------------------------------------------------
+	// Which swim's lane editor dialog is open (null = closed). On a successful
+	// ?/replaceLanes the dialog closes.
+	let editSwimId = $state<string | null>(null);
+
+	$effect(() => {
+		if (form && 'action' in form && form.action === 'replaceLanes' && 'ok' in form && form.ok) {
+			editSwimId = null;
+		}
+	});
+
+	const laneEditErrors = $derived(
+		form && 'action' in form && form.action === 'replaceLanes' && 'fieldErrors' in form
+			? (form.fieldErrors as Record<string, string>)
+			: {}
+	);
+	const laneEditRows = $derived(
+		form && 'action' in form && form.action === 'replaceLanes' && 'rows' in form
+			? (form.rows as { name: string; spotCount: string }[])
+			: undefined
+	);
+	const laneEditSwimId = $derived(
+		form && 'action' in form && form.action === 'replaceLanes' && 'swimId' in form
+			? (form.swimId as string)
+			: null
+	);
+
+	// --- Move mode (drag & drop between lanes) --------------------------------
+	// OFF by default so the week reads as an overview; the switch enables the
+	// draggable rows + drop zones.
+	let moveMode = $state(false);
+
 	// --- Drag & drop move between lanes ------------------------------------
 	//
 	// On dragstart we stash the claimId in dataTransfer. On drop onto a lane
-	// column we fill the swim's hidden ?/moveClaim form and submit it (the
-	// action redirects, so the page reloads with the moved claim).
+	// column we fill the swim's hidden ?/moveClaim form and submit it.
 
 	let moveForms: Record<string, HTMLFormElement> = {};
 
@@ -99,6 +154,22 @@
 		if (laneInput) laneInput.value = targetLaneId;
 		moveForm.requestSubmit();
 	}
+
+	// --- Inline share link (copy bar like the sign-up page) -------------------
+
+	let copied = $state(false);
+
+	async function copyShareLink() {
+		try {
+			await navigator.clipboard.writeText(data.shareUrl);
+			copied = true;
+			setTimeout(() => (copied = false), 2000);
+		} catch {
+			copied = false;
+		}
+	}
+
+	const shareToken = $derived(data.shareUrl.split('/e/')[1] ?? '');
 
 	// --- Formatting --------------------------------------------------------
 
@@ -165,24 +236,22 @@
 	</PageHeader>
 
 	<AdminActions label="Week actions">
-		<Button variant="outline" href="/admin/events/{data.week.id}/share">
-			<IconShare aria-hidden="true" /> Share link
-		</Button>
 		<Button variant="ghost" href="/admin">Back to weeks</Button>
-		<form
-			method="POST"
+		<div class="move-toggle">
+			<Switch id="move-mode" bind:checked={moveMode} aria-label="Enable moving members between lanes" />
+			<Label for="move-mode" class="cursor-pointer text-sm font-medium text-text">
+				Move members
+			</Label>
+		</div>
+		<ConfirmSubmit
+			id="delete-week"
 			action="?/deleteWeek"
-			use:enhance={({ cancel }) => {
-				if (
-					!confirm(
-						'Delete this week? This removes all its swims, lanes, spots, and sign-ups. This cannot be undone.'
-					)
-				)
-					cancel();
-			}}
+			title="Delete this week?"
+			description="This removes all its swims, lanes, spots, and sign-ups. This cannot be undone."
+			confirmLabel="Delete week"
 		>
-			<Button variant="danger" type="submit"><IconTrash aria-hidden="true" /> Delete week</Button>
-		</form>
+			<IconTrash aria-hidden="true" /> Delete week
+		</ConfirmSubmit>
 	</AdminActions>
 
 	{#if conflictMessage}
@@ -191,6 +260,44 @@
 			<AlertTitle>Action failed</AlertTitle>
 			<AlertDescription>{conflictMessage}</AlertDescription>
 		</Alert>
+	{/if}
+
+	<!-- Share link: inline copy-paste bar (same pattern as the sign-up page). -->
+	{#if data.shareUrl}
+		<section aria-labelledby="share-heading" class="section">
+			<SectionTitle id="share-heading">Share link</SectionTitle>
+			<Card class="flex flex-col gap-3">
+				<InputGroup class="h-11 rounded-full border-border bg-surface">
+					<InputGroupInput
+						readonly
+						value={data.shareUrl}
+						aria-label="Sign-up link"
+						class="text-sm text-muted"
+						onclick={(e) => e.currentTarget.select()}
+					/>
+					<InputGroupAddon align="inline-end">
+						<InputGroupButton
+							size="icon-sm"
+							variant="ghost"
+							class="rounded-full"
+							onclick={copyShareLink}
+							aria-label="Copy sign-up link"
+						>
+							{#if copied}
+								<IconCheck aria-hidden="true" />
+							{:else}
+								<IconCopy aria-hidden="true" />
+							{/if}
+						</InputGroupButton>
+					</InputGroupAddon>
+				</InputGroup>
+				<div>
+					<Button variant="outline" href="/e/{shareToken}">
+						<IconExternalLink aria-hidden="true" /> Open link
+					</Button>
+				</div>
+			</Card>
+		</section>
 	{/if}
 
 	<!-- Edit when sign-ups open for this week. -->
@@ -209,30 +316,17 @@
 				</Alert>
 			{/if}
 			<form method="POST" action="?/updateRelease" use:enhance class="add-swim-form">
-				<div class="field-row">
-					<FormField id="release-date" label="Release date" error={releaseErrors.releaseTime}>
-						<Input
-							id="release-date"
-							name="releaseDate"
-							type="date"
-							required
-							value={releaseValues?.releaseDate ?? releaseDateValue}
-							aria-invalid={releaseErrors.releaseTime ? 'true' : undefined}
-							class="min-h-11 text-sm"
-						/>
-					</FormField>
-					<FormField id="release-time" label="Release time" error={releaseErrors.releaseTime}>
-						<Input
-							id="release-time"
-							name="releaseTime"
-							type="time"
-							required
-							value={releaseValues?.releaseTime ?? releaseTimeValue}
-							aria-invalid={releaseErrors.releaseTime ? 'true' : undefined}
-							class="min-h-11 text-sm"
-						/>
-					</FormField>
-				</div>
+				<DateTimeFields
+					idPrefix="release"
+					dateName="releaseDate"
+					timeName="releaseTime"
+					dateValue={releaseValues?.releaseDate ?? releaseDateValue}
+					timeValue={releaseValues?.releaseTime ?? releaseTimeValue}
+					dateLabel="Release date"
+					timeLabel="Release time"
+					dateError={releaseErrors.releaseTime}
+					timeError={releaseErrors.releaseTime}
+				/>
 				<Button type="submit">Save release time</Button>
 			</form>
 		</Card>
@@ -256,29 +350,45 @@
 							</h2>
 						</div>
 						<div class="swim-actions">
-							<Button
-								variant="outline"
-								href="/admin/events/{data.week.id}/swims/{swim.swimId}/lanes"
+							<Dialog
+								open={editSwimId === swim.swimId}
+								onOpenChange={(v) => (editSwimId = v ? swim.swimId : null)}
 							>
-								<IconEdit aria-hidden="true" /> Edit lanes
-							</Button>
-							<form
-								method="POST"
+								<DialogTrigger
+									type="button"
+									class={cn(buttonVariants({ variant: 'outline' }), 'min-h-11 px-4 text-sm')}
+								>
+									<IconEdit aria-hidden="true" /> Edit lanes
+								</DialogTrigger>
+								<DialogContent class="rounded-xl sm:max-w-lg">
+									<DialogHeader>
+										<DialogTitle>Edit lanes</DialogTitle>
+										<DialogDescription>
+											{formatDate(swim.swimDate)} at {formatTime(swim.swimTime)} · 1–20 lanes, each
+											1–50 spots. Names must be unique.
+										</DialogDescription>
+									</DialogHeader>
+									{#key form}
+										<LaneEditor
+											action="?/replaceLanes"
+											swimId={swim.swimId}
+											lanes={swim.lanes.map((l) => ({ name: l.name, spotCount: l.spotCount }))}
+											errorRows={laneEditSwimId === swim.swimId ? laneEditRows : undefined}
+											fieldErrors={laneEditSwimId === swim.swimId ? laneEditErrors : {}}
+										/>
+									{/key}
+								</DialogContent>
+							</Dialog>
+							<ConfirmSubmit
+								id="remove-swim-{swim.swimId}"
 								action="?/removeSwim"
-								use:enhance={({ cancel }) => {
-									if (
-										!confirm(
-											'Remove this swim? This removes its lanes, spots, and sign-ups. This cannot be undone.'
-										)
-									)
-										cancel();
-								}}
+								hidden={{ swimId: swim.swimId }}
+								title="Remove this swim?"
+								description="This removes its lanes, spots, and sign-ups. This cannot be undone."
+								confirmLabel="Remove swim"
 							>
-								<input type="hidden" name="swimId" value={swim.swimId} />
-								<Button variant="danger" type="submit">
-									<IconTrash aria-hidden="true" /> Remove swim
-								</Button>
-							</form>
+								<IconTrash aria-hidden="true" /> Remove swim
+							</ConfirmSubmit>
 						</div>
 					</div>
 
@@ -295,6 +405,10 @@
 						<input type="hidden" name="targetLaneId" value="" />
 					</form>
 
+					{#if moveMode}
+						<p class="move-hint">Drag attendees between lanes to move them.</p>
+					{/if}
+
 					{#if swim.lanes.length === 0}
 						<EmptyState message="No lanes configured. Use Edit lanes to add some." />
 					{:else}
@@ -309,6 +423,7 @@
 									occupants={occs}
 									retainedName={retainedName}
 									displayNameError={displayNameError}
+									dragEnabled={moveMode}
 									onDragStart={handleDragStart}
 									onDropClaim={(claimId, targetLaneId) =>
 										handleDropClaim(swim.swimId, claimId, targetLaneId)}
@@ -325,30 +440,15 @@
 		<SectionTitle id="add-swim-heading">Add a swim</SectionTitle>
 		<Card>
 			<form method="POST" action="?/addSwim" use:enhance class="add-swim-form">
-				<div class="field-row">
-					<FormField id="add-swim-date" label="Date" error={addSwimErrors.swimDate}>
-						<Input
-							id="add-swim-date"
-							name="swimDate"
-							type="date"
-							required
-							value={addSwimValues?.swimDate ?? ''}
-							aria-invalid={addSwimErrors.swimDate ? 'true' : undefined}
-							class="min-h-11 text-sm"
-						/>
-					</FormField>
-					<FormField id="add-swim-time" label="Time" error={addSwimErrors.swimTime}>
-						<Input
-							id="add-swim-time"
-							name="swimTime"
-							type="time"
-							required
-							value={addSwimValues?.swimTime ?? ''}
-							aria-invalid={addSwimErrors.swimTime ? 'true' : undefined}
-							class="min-h-11 text-sm"
-						/>
-					</FormField>
-				</div>
+				<DateTimeFields
+					idPrefix="add-swim"
+					dateName="swimDate"
+					timeName="swimTime"
+					dateValue={addSwimValues?.swimDate ?? ''}
+					timeValue={addSwimValues?.swimTime ?? ''}
+					dateError={addSwimErrors.swimDate}
+					timeError={addSwimErrors.swimTime}
+				/>
 				<Button type="submit"><IconPlus aria-hidden="true" /> Add swim</Button>
 			</form>
 		</Card>
@@ -384,14 +484,17 @@
 		gap: 1rem;
 	}
 
-	.field-row {
+	.move-toggle {
 		display: flex;
-		flex-wrap: wrap;
-		gap: 0.875rem;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: 44px;
 	}
 
-	.field-row > :global(.form-field) {
-		flex: 1 1 8rem;
+	.move-hint {
+		margin: 0;
+		font-size: 0.8125rem;
+		color: var(--color-muted);
 	}
 
 	.swim-head {
@@ -455,11 +558,8 @@
 	.swim-actions {
 		display: flex;
 		flex-wrap: wrap;
+		align-items: center;
 		gap: 0.5rem;
-	}
-
-	.swim-actions form {
-		margin: 0;
 	}
 
 	/*

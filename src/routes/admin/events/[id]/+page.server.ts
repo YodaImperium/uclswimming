@@ -26,6 +26,8 @@ import type { Actions, PageServerLoad } from './$types';
 interface AdminWeekPageData {
 	week: { id: string; releaseTime: Date };
 	swims: AdminSwimView[];
+	/** Full share URL for this week (created on first read), for the inline copy bar. */
+	shareUrl: string;
 }
 
 export const load: PageServerLoad = async ({
@@ -42,7 +44,11 @@ export const load: PageServerLoad = async ({
 		throw error(404, 'This sign-up week could not be found.');
 	}
 
-	return { week: result.week, swims: result.swims };
+	// getOrCreateShareLink WRITES a token on first use — authorized above (Req 14.4).
+	const share = await new EventService().getOrCreateShareLink(params.id);
+	const shareUrl = share.ok ? `${url.origin}/e/${share.token}` : '';
+
+	return { week: result.week, swims: result.swims, shareUrl };
 };
 
 /**
@@ -226,5 +232,51 @@ export const actions: Actions = {
 		}
 
 		redirect(303, '/admin');
+	},
+
+	// Replace one swim's lane configuration from the edit-lanes dialog on this
+	// page (same validation/retention shape as the standalone lanes page, but
+	// returns in place via use:enhance instead of redirecting).
+	replaceLanes: async ({ request, locals, url }) => {
+		requireAdmin(locals, url.pathname + url.search);
+		const form = await request.formData();
+		const swimId = String(form.get('swimId') ?? '');
+		const rawRows = form.get('rows');
+
+		let parsed: unknown;
+		try {
+			parsed = typeof rawRows === 'string' ? JSON.parse(rawRows) : [];
+		} catch {
+			parsed = [];
+		}
+		const rows = (Array.isArray(parsed) ? parsed : []).map((r) => ({
+			name: typeof (r as { name?: unknown })?.name === 'string' ? (r as { name: string }).name : '',
+			spotCount:
+				typeof (r as { spotCount?: unknown })?.spotCount === 'string'
+					? (r as { spotCount: string }).spotCount
+					: String((r as { spotCount?: unknown })?.spotCount ?? '')
+		}));
+
+		const lanes = rows.map((r) => ({
+			name: r.name,
+			spotCount: r.spotCount.trim() === '' ? NaN : Number(r.spotCount)
+		}));
+
+		const result = await new EventService().replaceLaneConfiguration(swimId, lanes);
+
+		if (!result.ok) {
+			if (result.error === 'not_found') {
+				throw error(404, 'This swim could not be found.');
+			}
+			return fail(400, {
+				error: 'validation',
+				action: 'replaceLanes' as const,
+				swimId,
+				fieldErrors: toFieldErrorMap(result.fieldErrors),
+				rows
+			});
+		}
+
+		return { ok: true, action: 'replaceLanes' as const, swimId };
 	}
 };

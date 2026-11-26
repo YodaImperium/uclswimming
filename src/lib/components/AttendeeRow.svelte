@@ -4,13 +4,14 @@
 	the row onto another lane column triggers a move. Theme tokens only.
 -->
 <script lang="ts">
-	import { enhance } from '$app/forms';
 	import Avatar from './Avatar.svelte';
+	import ConfirmSubmit from './ConfirmSubmit.svelte';
 
 	let {
 		occupant,
 		swimId,
 		laneName,
+		dragEnabled = false,
 		onDragStart
 	}: {
 		occupant: {
@@ -20,15 +21,22 @@
 		};
 		swimId: string;
 		laneName: string;
+		/** True in "move members" mode: the row becomes draggable. */
+		dragEnabled?: boolean;
 		onDragStart: (e: DragEvent, claimId: string) => void;
 	} = $props();
 </script>
 
 <li
 	class="attendee-row"
-	draggable="true"
-	ondragstart={(e) => onDragStart(e, occupant.claimId)}
-	aria-label="{occupant.display} in {laneName} — drag to move to another lane"
+	class:draggable-row={dragEnabled}
+	draggable={dragEnabled}
+	ondragstart={(e) => {
+		if (dragEnabled) onDragStart(e, occupant.claimId);
+	}}
+	aria-label={dragEnabled
+		? `${occupant.display} in ${laneName} — drag to move to another lane`
+		: `${occupant.display} in ${laneName}`}
 >
 	<div class="attendee-left">
 		<Avatar name={occupant.display} size={28} />
@@ -39,18 +47,20 @@
 	</div>
 
 	<div class="attendee-actions">
-		<span class="drag-hint" aria-hidden="true">⠿</span>
-		<form method="POST" action="?/removeClaim" use:enhance class="remove-form">
-			<input type="hidden" name="swimId" value={swimId} />
-			<input type="hidden" name="claimId" value={occupant.claimId} />
-			<button
-				type="submit"
-				class="row-btn row-btn-danger"
-				aria-label="Remove {occupant.display} from {laneName}"
-			>
-				Remove
-			</button>
-		</form>
+		{#if dragEnabled}
+			<span class="drag-hint" aria-hidden="true">⠿</span>
+		{/if}
+		<ConfirmSubmit
+			id="remove-claim-{occupant.claimId}"
+			action="?/removeClaim"
+			hidden={{ swimId, claimId: occupant.claimId }}
+			title="Remove {occupant.display}?"
+			description="This frees their spot in {laneName}. This cannot be undone."
+			confirmLabel="Remove"
+			triggerClass="min-h-9 px-2.5 text-xs"
+		>
+			Remove
+		</ConfirmSubmit>
 	</div>
 </li>
 
@@ -64,12 +74,15 @@
 		background-color: var(--color-brand-soft);
 		border: 1px solid var(--color-border);
 		border-radius: 0.5rem;
-		cursor: grab;
 		transition: box-shadow 0.15s ease, border-color 0.15s ease;
 		min-height: 44px;
 	}
 
-	.attendee-row:active {
+	.attendee-row.draggable-row {
+		cursor: grab;
+	}
+
+	.attendee-row.draggable-row:active {
 		cursor: grabbing;
 	}
 
@@ -120,35 +133,4 @@
 		user-select: none;
 	}
 
-	.remove-form {
-		margin: 0;
-	}
-
-	.row-btn {
-		min-height: 36px;
-		padding-inline: 0.625rem;
-		border: none;
-		border-radius: 0;
-		font-family: inherit;
-		font-size: 0.75rem;
-		font-weight: 600;
-		cursor: pointer;
-		transition: opacity 0.15s ease;
-	}
-
-	.row-btn:focus-visible {
-		outline: 2px solid var(--color-ink);
-		outline-offset: 1px;
-	}
-
-	.row-btn-danger {
-		background-color: transparent;
-		color: var(--color-danger);
-		border: 1px solid var(--color-danger);
-	}
-
-	.row-btn-danger:hover {
-		background-color: var(--color-danger);
-		color: var(--color-surface);
-	}
 </style>
