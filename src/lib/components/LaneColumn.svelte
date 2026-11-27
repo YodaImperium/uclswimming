@@ -19,7 +19,6 @@
 		occupants,
 		retainedName = '',
 		displayNameError,
-		dragEnabled = false,
 		onDragStart,
 		onDropClaim
 	}: {
@@ -31,8 +30,6 @@
 		occupants: { claimId: string; display: string; adminAdded: boolean }[];
 		retainedName?: string;
 		displayNameError?: string;
-		/** True in "move members" mode: rows become draggable and this column a drop zone. */
-		dragEnabled?: boolean;
 		onDragStart: (e: DragEvent, claimId: string) => void;
 		onDropClaim: (claimId: string, targetLaneId: string) => void;
 	} = $props();
@@ -95,7 +92,6 @@
 	}
 
 	function handleDragOver(e: DragEvent) {
-		if (!dragEnabled) return;
 		e.preventDefault();
 		if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
 		dragOver = true;
@@ -106,7 +102,6 @@
 	}
 
 	function handleDrop(e: DragEvent) {
-		if (!dragEnabled) return;
 		e.preventDefault();
 		dragOver = false;
 		const claimId = e.dataTransfer?.getData('text/plain');
@@ -133,13 +128,11 @@
 	{#if occupants.length > 0}
 		<ul class="attendee-list" role="list" aria-label="Signed up for {lane.name}">
 			{#each occupants as occ (occ.claimId)}
-				<AttendeeRow occupant={occ} {swimId} laneName={lane.name} {dragEnabled} {onDragStart} />
+				<AttendeeRow occupant={occ} {swimId} laneName={lane.name} {onDragStart} />
 			{/each}
 		</ul>
 	{:else}
-		<p class="lane-empty">
-			{dragEnabled ? 'Drop someone here, or add below.' : 'No one signed up yet.'}
-		</p>
+		<p class="lane-empty">Drop someone here, or add below.</p>
 	{/if}
 
 	{#if availableCount > 0}

@@ -11,7 +11,6 @@
 		occupant,
 		swimId,
 		laneName,
-		dragEnabled = false,
 		onDragStart
 	}: {
 		occupant: {
@@ -21,22 +20,15 @@
 		};
 		swimId: string;
 		laneName: string;
-		/** True in "move members" mode: the row becomes draggable. */
-		dragEnabled?: boolean;
 		onDragStart: (e: DragEvent, claimId: string) => void;
 	} = $props();
 </script>
 
 <li
 	class="attendee-row"
-	class:draggable-row={dragEnabled}
-	draggable={dragEnabled}
-	ondragstart={(e) => {
-		if (dragEnabled) onDragStart(e, occupant.claimId);
-	}}
-	aria-label={dragEnabled
-		? `${occupant.display} in ${laneName} — drag to move to another lane`
-		: `${occupant.display} in ${laneName}`}
+	draggable="true"
+	ondragstart={(e) => onDragStart(e, occupant.claimId)}
+	aria-label="{occupant.display} in {laneName} — drag to move to another lane"
 >
 	<div class="attendee-left">
 		<Avatar name={occupant.display} size={28} />
@@ -47,9 +39,7 @@
 	</div>
 
 	<div class="attendee-actions">
-		{#if dragEnabled}
-			<span class="drag-hint" aria-hidden="true">⠿</span>
-		{/if}
+		<span class="drag-hint" aria-hidden="true">⠿</span>
 		<ConfirmSubmit
 			id="remove-claim-{occupant.claimId}"
 			action="?/removeClaim"
@@ -74,15 +64,12 @@
 		background-color: var(--color-brand-soft);
 		border: 1px solid var(--color-border);
 		border-radius: 0.5rem;
+		cursor: grab;
 		transition: box-shadow 0.15s ease, border-color 0.15s ease;
 		min-height: 44px;
 	}
 
-	.attendee-row.draggable-row {
-		cursor: grab;
-	}
-
-	.attendee-row.draggable-row:active {
+	.attendee-row:active {
 		cursor: grabbing;
 	}
 
