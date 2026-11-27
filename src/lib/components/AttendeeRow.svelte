@@ -57,9 +57,10 @@
 <style>
 	.attendee-row {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
-		gap: 0.5rem;
+		gap: 0.25rem 0.5rem;
 		padding: 0.5rem 0.625rem;
 		background-color: var(--color-brand-soft);
 		border: 1px solid var(--color-border);
@@ -83,15 +84,16 @@
 		align-items: center;
 		gap: 0.5rem;
 		min-width: 0;
+		flex: 1 1 10rem;
 	}
 
+	/* The full name always stays readable: it wraps instead of truncating,
+	 * even in narrow lane columns. */
 	.attendee-name {
 		font-size: 0.875rem;
 		font-weight: 600;
 		color: var(--color-ink);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 	}
 
 	.attendee-badge {
