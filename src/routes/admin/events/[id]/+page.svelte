@@ -206,15 +206,6 @@
 	}
 
 	const shareToken = $derived(data.shareUrl.split('/e/')[1] ?? '');
-	/** Shortened link shown in the pill, e.g. "host/e/ab12cd34…". */
-	const shareUrlShort = $derived.by(() => {
-		try {
-			const u = new URL(data.shareUrl);
-			return `${u.host}/e/${shareToken.slice(0, 8)}…`;
-		} catch {
-			return data.shareUrl;
-		}
-	});
 
 	// --- Formatting --------------------------------------------------------
 
@@ -379,7 +370,8 @@
 							<InputGroup class="mt-1 h-10 w-full rounded-full border-border bg-surface">
 								<InputGroupInput
 									readonly
-									value={shareUrlShort}
+									value={data.shareUrl}
+									title={data.shareUrl}
 									aria-label="Sign-up link"
 									class="text-sm text-muted"
 									onclick={(e) => e.currentTarget.select()}
