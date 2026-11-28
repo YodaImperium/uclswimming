@@ -200,7 +200,7 @@
 	<!-- Admin shortcuts. -->
 	<div class="flex flex-wrap gap-2.5">
 		<Button href="/admin/events/new"><IconPlus aria-hidden="true" /> New week</Button>
-		<Button variant="outline" href="/admin/socials">
+		<Button variant="outline" href="/admin/socials" disabled>
 			<IconUsers aria-hidden="true" /> Manage socials
 		</Button>
 	</div>
