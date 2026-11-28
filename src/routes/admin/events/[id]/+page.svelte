@@ -715,8 +715,8 @@
 	}
 
 	/*
-	 * Lanes stack on mobile; on wide screens two columns give a better
-	 * overview of the week's sign-ups at a glance.
+	 * Lanes stack on mobile; on wide screens two sit side by side for a
+	 * better overview. Attendees stay one-per-row inside each lane.
 	 */
 	.lane-grid {
 		display: grid;

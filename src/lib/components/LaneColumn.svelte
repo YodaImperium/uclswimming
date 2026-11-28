@@ -243,6 +243,9 @@
 		font-variant-numeric: tabular-nums;
 	}
 
+	/* One member per row, always: with lanes laid out side by side on wide
+	 * screens, a multi-column attendee list would squeeze each row into a
+	 * tiny cell. */
 	.attendee-list {
 		list-style: none;
 		margin: 0;
@@ -250,14 +253,6 @@
 		display: grid;
 		grid-template-columns: 1fr;
 		gap: 0.375rem;
-	}
-
-	/* On wide enough screens, split the attendee list into two columns so a
-	 * lane with many sign-ups does not stretch the page vertically. */
-	@media (min-width: 42rem) {
-		.attendee-list {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-		}
 	}
 
 	.lane-empty {
