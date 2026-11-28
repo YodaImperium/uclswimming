@@ -1,9 +1,12 @@
 <!--
-	FormField — a labelled form control with optional error message.
-	Wraps any input via the `children` snippet. Theme tokens only (Req 10.3).
+	FormField — a labelled form control with optional hint/error message.
+	The label is the shadcn-svelte Label; wraps any input via the `children`
+	snippet. The `.form-field` wrapper class is kept because admin pages target
+	it from their own scoped CSS. Theme tokens only (Req 10.3).
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { Label } from '#lib/components/ui/label/index.js';
 
 	let {
 		id,
@@ -20,41 +23,13 @@
 	} = $props();
 </script>
 
-<div class="form-field">
-	<label for={id}>{label}</label>
+<div class="form-field flex min-w-0 flex-col gap-1.5">
+	<Label for={id} class="text-sm font-semibold text-text">{label}</Label>
 	{@render children()}
 	{#if hint && !error}
-		<p class="field-hint">{hint}</p>
+		<p class="text-xs text-muted">{hint}</p>
 	{/if}
 	{#if error}
-		<p class="field-error" role="alert">{error}</p>
+		<p class="text-xs font-semibold text-danger" role="alert">{error}</p>
 	{/if}
 </div>
-
-<style>
-	.form-field {
-		display: flex;
-		flex-direction: column;
-		gap: 0.35rem;
-		min-width: 0;
-	}
-
-	.form-field label {
-		font-size: 0.8125rem;
-		font-weight: 600;
-		color: var(--color-text);
-	}
-
-	.field-hint {
-		margin: 0;
-		font-size: 0.8125rem;
-		color: var(--color-nav-text);
-	}
-
-	.field-error {
-		margin: 0;
-		font-size: 0.8125rem;
-		font-weight: 600;
-		color: var(--color-danger);
-	}
-</style>

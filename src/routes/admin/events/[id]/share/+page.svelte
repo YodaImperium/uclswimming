@@ -1,6 +1,7 @@
 <!--
-	Share link (Task 13, Req 3.1/3.2/3.5). Displays the full share URL with a
-	copy affordance. Mobile-first (Req 9); theme tokens only (Req 10.3).
+	Share link (Task 13, Req 3.1/3.2/3.5). Displays the full share URL in a
+	shadcn input-group with a copy button (same pattern as the sign-up page's
+	share bar). Mobile-first (Req 9); theme tokens only (Req 10.3).
 -->
 <script lang="ts">
 	import type { PageData } from './$types';
@@ -8,6 +9,16 @@
 	import AdminActions from '#lib/components/AdminActions.svelte';
 	import Button from '#lib/components/Button.svelte';
 	import Card from '#lib/components/Card.svelte';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import InputGroup from '#lib/components/ui/input-group/input-group.svelte';
+	import InputGroupInput from '#lib/components/ui/input-group/input-group-input.svelte';
+	import InputGroupAddon from '#lib/components/ui/input-group/input-group-addon.svelte';
+	import InputGroupButton from '#lib/components/ui/input-group/input-group-button.svelte';
+	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.js';
+	import IconCopy from '@tabler/icons-svelte/icons/copy';
+	import IconCheck from '@tabler/icons-svelte/icons/check';
+	import IconExternalLink from '@tabler/icons-svelte/icons/external-link';
+	import IconAlertTriangle from '@tabler/icons-svelte/icons/alert-triangle';
 
 	let { data }: { data: PageData } = $props();
 
@@ -36,23 +47,54 @@
 			<Button variant="ghost" href="/admin/events/{data.eventId}">Back to event</Button>
 		</AdminActions>
 
-		<Card>
-			<label class="share-label" for="share-url">Share URL</label>
-			<input id="share-url" type="text" readonly value={data.shareUrl} />
+		<Card class="flex flex-col gap-3">
+			<Label for="share-url" class="text-sm font-semibold text-text">Share URL</Label>
+			<InputGroup class="rounded-full border-border bg-surface h-11">
+				<InputGroupInput
+					id="share-url"
+					readonly
+					value={data.shareUrl}
+					aria-label="Share URL"
+					class="text-sm text-muted"
+					onclick={(e) => e.currentTarget.select()}
+				/>
+				<InputGroupAddon align="inline-end">
+					<InputGroupButton
+						size="icon-sm"
+						variant="ghost"
+						class="rounded-full"
+						onclick={() => copyUrl(data.shareUrl)}
+						aria-label="Copy share link"
+					>
+						{#if copied}
+							<IconCheck aria-hidden="true" />
+						{:else}
+							<IconCopy aria-hidden="true" />
+						{/if}
+					</InputGroupButton>
+				</InputGroupAddon>
+			</InputGroup>
 
 			<div class="actions-row">
 				<Button onclick={() => copyUrl(data.shareUrl)}>
-					{copied ? 'Copied!' : 'Copy link'}
+					{#if copied}
+						<IconCheck aria-hidden="true" /> Copied!
+					{:else}
+						<IconCopy aria-hidden="true" /> Copy link
+					{/if}
 				</Button>
-				<Button variant="ghost" href="/e/{data.token}">Open link</Button>
+				<Button variant="ghost" href="/e/{data.token}">
+					<IconExternalLink aria-hidden="true" /> Open link
+				</Button>
 			</div>
 		</Card>
 	{:else}
-		<Card class="not-found">
-			<h2 class="not-found-title">Event not found</h2>
-			<p class="not-found-msg">{data.message}</p>
-			<Button href="/admin">Back to events</Button>
-		</Card>
+		<Alert variant="destructive" class="text-sm">
+			<IconAlertTriangle aria-hidden="true" />
+			<AlertTitle>Event not found</AlertTitle>
+			<AlertDescription>{data.message}</AlertDescription>
+		</Alert>
+		<Button href="/admin">Back to events</Button>
 	{/if}
 </main>
 
@@ -67,44 +109,9 @@
 		gap: 1.5rem;
 	}
 
-	.share-label {
-		display: block;
-		font-size: 0.8125rem;
-		font-weight: 600;
-		color: var(--color-text);
-		margin-bottom: 0.35rem;
-	}
-
-	input {
-		width: 100%;
-		min-height: 44px;
-		border: 1px solid var(--color-header-border);
-		border-radius: 0;
-		padding-inline: 0.75rem;
-		background-color: var(--color-surface);
-		color: var(--color-text);
-		font-family: inherit;
-		font-size: 0.875rem;
-		overflow-wrap: anywhere;
-	}
-
 	.actions-row {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.625rem;
-		margin-top: 0.75rem;
-	}
-
-	.not-found-title {
-		margin: 0;
-		font-size: 1.125rem;
-		font-weight: 700;
-		color: var(--color-danger);
-	}
-
-	.not-found-msg {
-		margin: 0;
-		color: var(--color-nav-text);
-		font-size: 0.9375rem;
 	}
 </style>

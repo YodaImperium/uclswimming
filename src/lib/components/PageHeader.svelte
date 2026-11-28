@@ -1,6 +1,7 @@
 <!--
-	PageHeader — consistent page heading block used across admin and public
-	pages: a bold title plus an optional tagline/subtitle. Theme tokens only.
+	PageHeader — consistent page heading block used across admin pages: a bold
+	display-size title plus an optional tagline/subtitle and an extra slot.
+	Styled with theme-token utilities only (Req 10.3).
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
@@ -9,39 +10,12 @@
 		$props();
 </script>
 
-<header class="page-header">
-	<h1 class="page-title">{title}</h1>
+<header class="flex flex-col gap-1">
+	<h1 class="text-[2rem] leading-[1.15] font-bold tracking-[-0.02em] text-ink">{title}</h1>
 	{#if subtitle}
-		<p class="page-subtitle">{subtitle}</p>
+		<p class="text-[0.9375rem] text-muted">{subtitle}</p>
 	{/if}
 	{#if children}
-		<div class="page-extra">{@render children()}</div>
+		<div class="mt-1">{@render children()}</div>
 	{/if}
 </header>
-
-<style>
-	.page-header {
-		display: flex;
-		flex-direction: column;
-		gap: 0.25rem;
-	}
-
-	.page-title {
-		margin: 0;
-		font-size: 1.5rem;
-		font-weight: 700;
-		letter-spacing: -0.02em;
-		color: var(--color-ink);
-		line-height: 1.15;
-	}
-
-	.page-subtitle {
-		margin: 0;
-		font-size: 0.9375rem;
-		color: var(--color-nav-text);
-	}
-
-	.page-extra {
-		margin-top: 0.25rem;
-	}
-</style>

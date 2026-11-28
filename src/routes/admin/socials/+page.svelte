@@ -14,6 +14,12 @@
 	import SectionTitle from '#lib/components/SectionTitle.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import FormField from '#lib/components/FormField.svelte';
+	import Input from '#lib/components/ui/input/input.svelte';
+	import Textarea from '#lib/components/ui/textarea/textarea.svelte';
+	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.js';
+	import IconAlertTriangle from '@tabler/icons-svelte/icons/alert-triangle';
+	import IconTrash from '@tabler/icons-svelte/icons/trash';
+	import IconConfetti from '@tabler/icons-svelte/icons/confetti';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -55,38 +61,41 @@
 		<Card>
 			<form method="POST" action="?/create" use:enhance class="form">
 				<FormField id="title" label="Title" error={createErrors.title}>
-					<input
+					<Input
 						id="title"
 						name="title"
 						type="text"
-						maxlength="120"
+						maxlength={120}
 						required
 						value={createValues?.title ?? ''}
 						aria-invalid={createErrors.title ? 'true' : undefined}
+						class="min-h-11 text-sm"
 					/>
 				</FormField>
 
 				<FormField id="date" label="Date" error={createErrors.date}>
-					<input
+					<Input
 						id="date"
 						name="date"
 						type="date"
 						required
 						value={createValues?.date ?? ''}
 						aria-invalid={createErrors.date ? 'true' : undefined}
+						class="min-h-11 text-sm"
 					/>
 				</FormField>
 
 				<FormField id="description" label="Description" error={createErrors.description}>
-					<textarea
+					<Textarea
 						id="description"
 						name="description"
-						rows="4"
-						maxlength="1000"
+						rows={4}
+						maxlength={1000}
 						required
+						value={createValues?.description ?? ''}
 						aria-invalid={createErrors.description ? 'true' : undefined}
-						>{createValues?.description ?? ''}</textarea
-					>
+						class="min-h-11 text-sm"
+					/>
 				</FormField>
 
 				<Button type="submit">Add social</Button>
@@ -98,11 +107,19 @@
 		<SectionTitle id="list-heading">Existing socials</SectionTitle>
 
 		{#if deleteError}
-			<p class="banner-error" role="alert">{deleteError}</p>
+			<Alert variant="destructive" class="text-sm font-semibold">
+				<IconAlertTriangle aria-hidden="true" />
+				<AlertTitle>Could not delete</AlertTitle>
+				<AlertDescription>{deleteError}</AlertDescription>
+			</Alert>
 		{/if}
 
 		{#if data.socials.length === 0}
-			<EmptyState message="No socials yet. Add one above." />
+			<EmptyState message="Add one above to announce it on the home page.">
+				{#snippet icon()}
+					<IconConfetti aria-hidden="true" />
+				{/snippet}
+			</EmptyState>
 		{:else}
 			<ul class="card-list" role="list">
 				{#each data.socials as social (social.id)}
@@ -115,7 +132,9 @@
 							<p class="social-desc">{social.description}</p>
 							<form method="POST" action="?/delete" use:enhance class="delete-form">
 								<input type="hidden" name="id" value={social.id} />
-								<Button variant="danger" type="submit">Delete</Button>
+								<Button variant="danger" type="submit">
+									<IconTrash aria-hidden="true" /> Delete
+								</Button>
 							</form>
 						</Card>
 					</li>
@@ -148,41 +167,6 @@
 		gap: 1rem;
 	}
 
-	input,
-	textarea {
-		width: 100%;
-		min-height: 44px;
-		border: 1px solid var(--color-header-border);
-		border-radius: 0;
-		padding: 0.625rem 0.75rem;
-		background-color: var(--color-surface);
-		color: var(--color-text);
-		font-family: inherit;
-		font-size: 0.9375rem;
-	}
-
-	textarea {
-		resize: vertical;
-	}
-
-	input:focus-visible,
-	textarea:focus-visible {
-		outline: 2px solid var(--color-ink);
-		outline-offset: 1px;
-	}
-
-	.banner-error {
-		margin: 0;
-		padding: 0.75rem 1rem;
-		background-color: var(--color-surface);
-		border: 1px solid var(--color-header-border);
-		border-left: 4px solid var(--color-danger);
-		border-radius: 0.5rem;
-		color: var(--color-danger);
-		font-weight: 600;
-		font-size: 0.9375rem;
-	}
-
 	.card-list {
 		list-style: none;
 		margin: 0;
@@ -209,7 +193,7 @@
 		margin: 0;
 		font-size: 0.8125rem;
 		font-weight: 500;
-		color: var(--color-accent-alt);
+		color: var(--color-muted);
 	}
 
 	.social-desc {
