@@ -28,7 +28,6 @@
 	import DateTimeFields from '#lib/components/DateTimeFields.svelte';
 	import Badge from '#lib/components/ui/badge/badge.svelte';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.js';
-	import { Separator } from '#lib/components/ui/separator/index.js';
 	import InputGroup from '#lib/components/ui/input-group/input-group.svelte';
 	import InputGroupInput from '#lib/components/ui/input-group/input-group-input.svelte';
 	import InputGroupAddon from '#lib/components/ui/input-group/input-group-addon.svelte';
@@ -300,111 +299,119 @@
 <main class="page">
 	<PageHeader title="Sign-up week" subtitle={subtitle} />
 
-	<!-- Compact metadata card: release time (with edit dialog) + sign-up link. -->
+	<!-- Compact metadata card: release (with edit dialog) and link side by side. -->
 	<section aria-label="Week details">
-	<Card class="gap-0 p-0">
-		<div class="meta-row">
-			<span class="meta-icon" aria-hidden="true"><IconClock /></span>
-			<span class="meta-text">
-				<span class="meta-label">Sign-ups release</span>
-				<span class="meta-value">{formatDateTime(data.week.releaseTime)}</span>
-			</span>
-			{#if now !== null}
-				{#if releaseOpen}
-					<Badge class="{statusBadgeClass} {openBadgeClass}">
-						<IconCircleCheck aria-hidden="true" />Open now
-					</Badge>
-				{:else}
-					<Badge class="{statusBadgeClass} {upcomingBadgeClass}">
-						<IconClock aria-hidden="true" />Opens {formatShort(data.week.releaseTime)}
-					</Badge>
-				{/if}
-			{/if}
-			<span class="meta-action">
-				<Dialog open={releaseDialogOpen} onOpenChange={(v) => (releaseDialogOpen = v)}>
-					<DialogTrigger
-						type="button"
-						class={cn(buttonVariants({ variant: 'outline' }), 'min-h-11 px-4 text-sm')}
-					>
-						<IconPencil aria-hidden="true" /> Edit
-					</DialogTrigger>
-					<DialogContent class="rounded-xl sm:max-w-md">
-						<DialogHeader>
-							<DialogTitle>Release time</DialogTitle>
-							<DialogDescription>
-								The whole week opens for sign-ups at this moment. Every swim must be at or after
-								it.
-							</DialogDescription>
-						</DialogHeader>
-						{#if releaseUpdated}
-							<Alert class="border-success/40 text-sm" role="status">
-								<IconCircleCheck aria-hidden="true" />
-								<AlertDescription class="font-semibold text-success">
-									Release time updated.
-								</AlertDescription>
-							</Alert>
-						{/if}
-						<form method="POST" action="?/updateRelease" use:enhance class="flex flex-col gap-4">
-							<DateTimeFields
-								idPrefix="release"
-								dateName="releaseDate"
-								timeName="releaseTime"
-								dateValue={releaseValues?.releaseDate ?? releaseDateValue}
-								timeValue={releaseValues?.releaseTime ?? releaseTimeValue}
-								dateLabel="Release date"
-								timeLabel="Release time"
-								dateError={releaseErrors.releaseTime}
-								timeError={releaseErrors.releaseTime}
-							/>
-							<div class="flex justify-end">
-								<Button type="submit">Save release time</Button>
-							</div>
-						</form>
-					</DialogContent>
-				</Dialog>
-			</span>
-		</div>
-
-		{#if data.shareUrl}
-			<Separator />
-			<div class="meta-row">
-				<span class="meta-icon" aria-hidden="true"><IconLink /></span>
-				<span class="meta-text min-w-0 flex-1">
-					<span class="meta-label">Sign-up link</span>
-					<InputGroup class="mt-1 h-10 w-full max-w-xs rounded-full border-border bg-surface">
-						<InputGroupInput
-							readonly
-							value={shareUrlShort}
-							aria-label="Sign-up link"
-							class="text-sm text-muted"
-							onclick={(e) => e.currentTarget.select()}
-						/>
-						<InputGroupAddon align="inline-end">
-							<InputGroupButton
-								size="icon-sm"
-								variant="ghost"
-								class="rounded-full"
-								onclick={copyShareLink}
-								aria-label="Copy sign-up link"
-							>
-								{#if copied}
-									<IconCheck aria-hidden="true" />
+		<Card class="gap-0 p-0">
+			<div class="meta-grid">
+				<div class="meta-cell">
+					<span class="meta-icon" aria-hidden="true"><IconClock /></span>
+					<span class="meta-text">
+						<!-- Badge sits on the label row so it never pushes the Edit
+						     button to a second line (keeps both meta columns aligned). -->
+						<span class="meta-label-row">
+							<span class="meta-label">Sign-ups release</span>
+							{#if now !== null}
+								{#if releaseOpen}
+									<Badge class="{statusBadgeClass} {openBadgeClass}">
+										<IconCircleCheck aria-hidden="true" />Open now
+									</Badge>
 								{:else}
-									<IconCopy aria-hidden="true" />
+									<Badge class="{statusBadgeClass} {upcomingBadgeClass}">
+										<IconClock aria-hidden="true" />Opens {formatShort(data.week.releaseTime)}
+									</Badge>
 								{/if}
-							</InputGroupButton>
-						</InputGroupAddon>
-					</InputGroup>
-				</span>
-				<span class="meta-action">
-					<Button variant="ghost" href="/e/{shareToken}">
-						<IconExternalLink aria-hidden="true" />
-						<span class="sr-only">Open the sign-up link</span>
-					</Button>
-				</span>
+							{/if}
+						</span>
+						<span class="meta-value">{formatDateTime(data.week.releaseTime)}</span>
+					</span>
+					<span class="meta-action">
+						<Dialog open={releaseDialogOpen} onOpenChange={(v) => (releaseDialogOpen = v)}>
+							<DialogTrigger
+								type="button"
+								class={cn(buttonVariants({ variant: 'outline' }), 'min-h-11 px-4 text-sm')}
+							>
+								<IconPencil aria-hidden="true" /> Edit
+							</DialogTrigger>
+							<DialogContent class="rounded-xl sm:max-w-md">
+								<DialogHeader>
+									<DialogTitle>Release time</DialogTitle>
+									<DialogDescription>
+										The whole week opens for sign-ups at this moment. Every swim must be at or after
+										it.
+									</DialogDescription>
+								</DialogHeader>
+								{#if releaseUpdated}
+									<Alert class="border-success/40 text-sm" role="status">
+										<IconCircleCheck aria-hidden="true" />
+										<AlertDescription class="font-semibold text-success">
+											Release time updated.
+										</AlertDescription>
+									</Alert>
+								{/if}
+								<form method="POST" action="?/updateRelease" use:enhance class="flex flex-col gap-4">
+									<DateTimeFields
+										idPrefix="release"
+										dateName="releaseDate"
+										timeName="releaseTime"
+										dateValue={releaseValues?.releaseDate ?? releaseDateValue}
+										timeValue={releaseValues?.releaseTime ?? releaseTimeValue}
+										dateLabel="Release date"
+										timeLabel="Release time"
+										dateError={releaseErrors.releaseTime}
+										timeError={releaseErrors.releaseTime}
+									/>
+									<div class="flex justify-end">
+										<Button type="submit">Save release time</Button>
+									</div>
+								</form>
+							</DialogContent>
+						</Dialog>
+					</span>
+				</div>
+
+				{#if data.shareUrl}
+					<div class="meta-cell">
+						<span class="meta-icon" aria-hidden="true"><IconLink /></span>
+						<span class="meta-text min-w-0 flex-1">
+							<span class="meta-label">Sign-up link</span>
+							<!-- Standard link pill: truncated URL with copy + open buttons
+							     right inside the field. -->
+							<InputGroup class="mt-1 h-10 w-full rounded-full border-border bg-surface">
+								<InputGroupInput
+									readonly
+									value={shareUrlShort}
+									aria-label="Sign-up link"
+									class="text-sm text-muted"
+									onclick={(e) => e.currentTarget.select()}
+								/>
+								<InputGroupAddon align="inline-end">
+									<InputGroupButton
+										size="icon-sm"
+										variant="ghost"
+										class="rounded-full"
+										onclick={copyShareLink}
+										aria-label="Copy sign-up link"
+									>
+										{#if copied}
+											<IconCheck aria-hidden="true" />
+										{:else}
+											<IconCopy aria-hidden="true" />
+										{/if}
+									</InputGroupButton>
+									<a
+										href="/e/{shareToken}"
+										class={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), 'rounded-full')}
+										aria-label="Open the sign-up link"
+									>
+										<IconExternalLink aria-hidden="true" />
+									</a>
+								</InputGroupAddon>
+							</InputGroup>
+						</span>
+					</div>
+				{/if}
 			</div>
-		{/if}
-	</Card>
+		</Card>
 	</section>
 
 	<AdminActions label="Week actions">
@@ -590,13 +597,37 @@
 		gap: 0.875rem;
 	}
 
-	/* Metadata card rows: icon tile + label/value + action on the right. */
-	.meta-row {
+	/* Metadata card: two cells side by side on wider screens, stacked (with a
+	 * hairline between) on mobile. */
+	.meta-grid {
+		display: grid;
+		grid-template-columns: 1fr;
+	}
+
+	@media (min-width: 40rem) {
+		.meta-grid {
+			grid-template-columns: 1fr 1fr;
+		}
+	}
+
+	.meta-cell {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.5rem 0.875rem;
 		padding: 0.875rem 1.25rem;
+		min-width: 0;
+	}
+
+	.meta-cell + .meta-cell {
+		border-top: 1px solid var(--color-border);
+	}
+
+	@media (min-width: 40rem) {
+		.meta-cell + .meta-cell {
+			border-top: 0;
+			border-left: 1px solid var(--color-border);
+		}
 	}
 
 	.meta-icon {
@@ -621,6 +652,13 @@
 		flex-direction: column;
 		gap: 0.125rem;
 		min-width: 0;
+	}
+
+	.meta-label-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.25rem 0.5rem;
 	}
 
 	.meta-label {

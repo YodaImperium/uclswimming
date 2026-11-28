@@ -127,6 +127,56 @@
 		return `${formatDate(first)} – ${formatDate(last)}`;
 	}
 
+	/** "Mon 5 Jan" style (UTC). */
+	function formatWeekDay(d: Date): string {
+		return d.toLocaleDateString(undefined, {
+			weekday: 'short',
+			day: 'numeric',
+			month: 'short',
+			timeZone: 'UTC'
+		});
+	}
+
+	/** "5 Jan" (UTC) for compact swim ranges. */
+	function formatDayShort(ymd: string): string {
+		const d = new Date(`${ymd}T00:00:00Z`);
+		if (isNaN(d.getTime())) return ymd;
+		return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
+	}
+
+	/**
+	 * The calendar week (Monday..Sunday, UTC) the week covers, anchored on the
+	 * earliest swim day (release time when there are no swims yet) — the whole
+	 * week, not just the days with swims, same as the sign-up page's label.
+	 */
+	function weekLabel(week: (typeof data.weeks)[number]): string {
+		const anchor = week.firstSwimDate
+			? new Date(`${week.firstSwimDate}T00:00:00Z`)
+			: new Date(week.releaseTime);
+		if (isNaN(anchor.getTime())) return weekRange(week.firstSwimDate, week.lastSwimDate);
+		const day = new Date(
+			Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth(), anchor.getUTCDate())
+		);
+		day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7)); // back to Monday
+		const monday = day;
+		const sunday = new Date(monday);
+		sunday.setUTCDate(sunday.getUTCDate() + 6);
+		const sameYear = monday.getUTCFullYear() === sunday.getUTCFullYear();
+		return sameYear
+			? `${formatWeekDay(monday)} – ${formatWeekDay(sunday)} ${sunday.getUTCFullYear()}`
+			: `${formatWeekDay(monday)} ${monday.getUTCFullYear()} – ${formatWeekDay(sunday)} ${sunday.getUTCFullYear()}`;
+	}
+
+	/** "3 swims · 30 Nov – 3 Dec" (swim range only when swims exist). */
+	function swimSummary(week: (typeof data.weeks)[number]): string {
+		const count = `${week.swimCount} ${week.swimCount === 1 ? 'swim' : 'swims'}`;
+		if (!week.firstSwimDate) return count;
+		if (!week.lastSwimDate || week.firstSwimDate === week.lastSwimDate) {
+			return `${count} · ${formatDayShort(week.firstSwimDate)}`;
+		}
+		return `${count} · ${formatDayShort(week.firstSwimDate)} – ${formatDayShort(week.lastSwimDate)}`;
+	}
+
 	/** "YYYY-MM-DD" -> { month: 'NOV', day: '03' } for the card's date block. */
 	function dateBlock(ymd: string): { month: string; day: string } {
 		const d = new Date(`${ymd}T00:00:00Z`);
@@ -256,8 +306,8 @@
 				{#each visibleWeeks as week (week.id)}
 					<li>
 						<EventCard
-							title={weekRange(week.firstSwimDate, week.lastSwimDate)}
-							description="{week.swimCount} {week.swimCount === 1 ? 'swim' : 'swims'}"
+							title={weekLabel(week)}
+							description={swimSummary(week)}
 							href="/admin/events/{week.id}"
 							date={week.firstSwimDate ? dateBlock(week.firstSwimDate) : null}
 						>
