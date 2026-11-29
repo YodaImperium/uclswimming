@@ -94,16 +94,22 @@ export const WEEK_DEFAULTS: unknown = {
 	release: { day: 'saturday', time: '18:00' },
 	locations: [
 		{
-			name: 'UCL Pool',
-			address: 'Gower Street, London WC1E 6BT',
-			lat: 51.5246,
-			lng: -0.134
+			name: 'Oasis Sports Centre',
+			address: '32 Endell St., London WC2H 9AG',
+			lat: 51.5158,
+			lng: -0.1258
+    },
+    {
+			name: 'Pancras Square Leisure',
+			address: '5 Pancras Sq, London N1C 4AG',
+			lat: 51.5338,
+			lng: -0.1267
 		}
 	],
 	swims: [
-		{ day: 'monday', time: '18:00', location: 'UCL Pool' },
-		{ day: 'tuesday', time: '20:00', location: 'UCL Pool' },
-		{ day: 'thursday', time: '20:00', location: 'UCL Pool' }
+		{ day: 'monday', time: '18:00', location: 'Oasis Sports Centre' },
+		{ day: 'tuesday', time: '20:00', location: 'Oasis Sports Centre' },
+		{ day: 'thursday', time: '20:00', location: 'Pancras Square Leisure' }
 	]
 };
 
