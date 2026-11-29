@@ -14,9 +14,6 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 </div>
-
-<img src="src/lib/assets/swim-hero.svg" alt="Sunset over the water — UCL Swimming hero artwork" />
-
 ## What is this?
 
 UCL Swimming is a small full-stack web app that lets a university swimming club run its weekly lane sign-ups without spreadsheet chaos. Admins create a "swim week" with sessions and lanes, share a single link, and members claim a spot in seconds — on a phone, at the poolside. Sign-ups open at a scheduled release time, and spots are race-safe: two people can never take the last spot in a lane at the same time.
