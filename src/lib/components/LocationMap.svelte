@@ -1,31 +1,38 @@
 <!--
-	LocationMap — a small map showing a swim's location. Uses the OpenStreetMap
-	embed (no API key needed) with a marker at the given coordinates, plus a link
-	to open the full map. Theme tokens only (Req 10.3).
+	LocationMap — a small map showing a swim's location, built on the mapcn
+	MapLibre map component (shadcn-svelte registry) with a single pin marker at
+	the venue. The map itself is non-interactive (panning/zooming off — the
+	dialog it lives in is the interactive surface); the link below opens the
+	full map. Theme tokens only (Req 10.3).
 -->
 <script lang="ts">
+	// Sets the bundled MapLibre worker URL — must be imported before the map.
+	import './map-worker';
+	import { Map, MapMarker, MarkerContent } from '#lib/components/ui/map/index.js';
+	import IconMapPin from '@tabler/icons-svelte/icons/map-pin';
+
 	let { lat, lng, name }: { lat: number; lng: number; name?: string } = $props();
 
-	// Roughly 500m around the point (degrees are wider than tall at London's
-	// latitude, so the longitude delta is smaller than the latitude delta).
-	const DLAT = 0.003;
-	const DLNG = 0.005;
-
-	const embedSrc = $derived(
-		`https://www.openstreetmap.org/export/embed.html?bbox=${lng - DLNG}%2C${lat - DLAT}%2C${lng + DLNG}%2C${lat + DLAT}&layer=mapnik&marker=${lat}%2C${lng}`
-	);
 	const fullMapUrl = $derived(
 		`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=17/${lat}/${lng}`
 	);
 </script>
 
 <div class="location-map">
-	<iframe
-		src={embedSrc}
-		title={name ? `Map showing ${name}` : 'Map showing the swim location'}
-		loading="lazy"
-		class="map-frame"
-	></iframe>
+	<div class="map-frame" role="img" aria-label={name ? `Map showing ${name}` : 'Map showing the swim location'}>
+		<Map
+			class="h-full w-full"
+			center={[lng, lat]}
+			zoom={15.5}
+			options={{ interactive: false, attributionControl: { compact: true } }}
+		>
+			<MapMarker longitude={lng} latitude={lat} anchor="bottom">
+				<MarkerContent>
+					<span class="marker-pin" aria-hidden="true"><IconMapPin /></span>
+				</MarkerContent>
+			</MapMarker>
+		</Map>
+	</div>
 	<a class="map-link" href={fullMapUrl} target="_blank" rel="noopener noreferrer">
 		Open in OpenStreetMap
 	</a>
@@ -43,7 +50,20 @@
 		aspect-ratio: 16 / 9;
 		border: 1px solid var(--color-border);
 		border-radius: 0.5rem;
+		overflow: hidden;
 		background-color: var(--color-surface);
+	}
+
+	/* The pin marker: brand-colored, anchored at its tip (anchor="bottom"). */
+	.marker-pin {
+		display: flex;
+		color: var(--color-brand);
+		filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.45));
+	}
+
+	.marker-pin :global(svg) {
+		width: 1.875rem;
+		height: 1.875rem;
 	}
 
 	.map-link {
