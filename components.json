@@ -14,7 +14,8 @@
 	"typescript": true,
 	"registry": "https://shadcn-svelte.com/registry",
 	"registries": {
-		"@sveltebits": "https://sveltebits.xyz/r/{name}.json"
+		"@sveltebits": "https://sveltebits.xyz/r/{name}.json",
+		"@mapcn": "https://mapcn-svelte.vercel.app/r/{name}.json"
 	},
 	"style": "lyra",
 	"iconLibrary": "tabler",

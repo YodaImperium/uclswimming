@@ -42,13 +42,13 @@
 		return `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)} UTC`;
 	}
 
-	/** "2026-06-16" / "18:00:00" -> "Tue 16 Jun, 18:00 UTC". */
-	function formatSwim(swim: { swimDate: string; swimTime: string }): string {
+	/** "2026-06-16" / "18:00:00" + location -> "Tue 16 Jun, 18:00 UTC · UCL Pool". */
+	function formatSwim(swim: { swimDate: string; swimTime: string; location: { name: string } }): string {
 		const d = new Date(`${swim.swimDate}T00:00:00Z`);
 		const day = isNaN(d.getTime())
 			? swim.swimDate
 			: d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
-		return `${day}, ${swim.swimTime.slice(0, 5)} UTC`;
+		return `${day}, ${swim.swimTime.slice(0, 5)} UTC · ${swim.location.name}`;
 	}
 
 	const subtitle = $derived(
@@ -121,7 +121,7 @@
 					<details class="preview">
 						<summary><IconListDetails aria-hidden="true" /> Show the full preview</summary>
 						<ul class="plan-list">
-							{#each plan.swims as swim (swim.swimDate + swim.swimTime)}
+							{#each plan.swims as swim (swim.swimDate + swim.swimTime + swim.location.name)}
 								<li>Swim: <strong>{formatSwim(swim)}</strong> (default lanes)</li>
 							{/each}
 						</ul>

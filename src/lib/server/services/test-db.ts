@@ -61,7 +61,7 @@ export async function rebuildSchema(): Promise<postgres.Sql> {
 /** Remove all rows from every table (fast reset between property runs). */
 export async function truncateAll(sql: postgres.Sql): Promise<void> {
 	await sql.unsafe(
-		'TRUNCATE claim, spot, lane, swim, share_link, social_event, signup_event RESTART IDENTITY CASCADE;'
+		'TRUNCATE claim, spot, lane, swim, share_link, social_event, signup_event, location RESTART IDENTITY CASCADE;'
 	);
 }
 

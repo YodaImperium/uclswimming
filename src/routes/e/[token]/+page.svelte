@@ -18,7 +18,7 @@
 	import type { ActionData, PageData } from './$types';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import SwimRow, { type SwimLocation } from '#lib/components/SwimRow.svelte';
+	import SwimRow from '#lib/components/SwimRow.svelte';
 	import Toast from '#lib/components/Toast.svelte';
 	import Toaster from '#lib/components/ui/sonner/sonner.svelte';
 	import ToggleGroup from '#lib/components/ui/toggle-group/toggle-group.svelte';
@@ -318,18 +318,6 @@
 	let laneFilter = $state('all');
 
 	/**
-	 * DUMMY location shown for every swim until the data model carries a real
-	 * one — deliberately hardcoded here, not wired to the server yet. Shown in
-	 * the swim's details pop-up together with the map.
-	 */
-	const DUMMY_LOCATION: SwimLocation = {
-		name: 'UCL Pool',
-		address: 'Gower Street, London WC1E 6BT',
-		lat: 51.5246,
-		lng: -0.134
-	};
-
-	/**
 	 * Pill styling for one lane-filter option: brand-filled when selected
 	 * (bits-ui single-select sets data-state="on" / aria-checked), soft brand
 	 * tint on hover otherwise, and a 44px touch target (Req 9.2).
@@ -552,7 +540,7 @@
 			{#each visibleSwims as swim (swim.swimId)}
 				<SwimRow
 					{swim}
-					location={DUMMY_LOCATION}
+					location={swim.location}
 					disabled={anyPending || claimedSwimId === swim.swimId}
 					myClaims={effectiveMyClaims}
 					erroredLaneId={erroredSwimId === swim.swimId ? erroredLaneId : null}

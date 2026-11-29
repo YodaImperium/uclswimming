@@ -26,6 +26,7 @@
 	import LaneEditor from '#lib/components/LaneEditor.svelte';
 	import ConfirmSubmit from '#lib/components/ConfirmSubmit.svelte';
 	import DateTimeFields from '#lib/components/DateTimeFields.svelte';
+	import LocationFields from '#lib/components/LocationFields.svelte';
 	import Badge from '#lib/components/ui/badge/badge.svelte';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.js';
 	import InputGroup from '#lib/components/ui/input-group/input-group.svelte';
@@ -54,6 +55,7 @@
 	import IconClock from '@tabler/icons-svelte/icons/clock';
 	import IconLink from '@tabler/icons-svelte/icons/link';
 	import IconUsers from '@tabler/icons-svelte/icons/users';
+	import IconMapPin from '@tabler/icons-svelte/icons/map-pin';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -68,7 +70,14 @@
 	);
 	const addSwimValues = $derived(
 		form && 'action' in form && form.action === 'addSwim' && 'values' in form
-			? (form.values as { swimDate?: string; swimTime?: string })
+			? (form.values as {
+					swimDate?: string;
+					swimTime?: string;
+					locationName?: string;
+					locationAddress?: string;
+					locationLat?: string;
+					locationLng?: string;
+			  })
 			: undefined
 	);
 
@@ -138,18 +147,42 @@
 	const upcomingBadgeClass = 'bg-brand-soft text-brand';
 
 	// --- Dialogs ---------------------------------------------------------------
-	// Release-time edit, add-swim, and per-swim lane editor. Successful actions
-	// close their dialog.
+	// Release-time edit, add-swim, per-swim lane editor, and per-swim location
+	// editor. Successful actions close their dialog.
 	let releaseDialogOpen = $state(false);
 	let addSwimDialogOpen = $state(false);
 	let editSwimId = $state<string | null>(null);
+	let editLocationSwimId = $state<string | null>(null);
 
 	$effect(() => {
 		if (!form || !('action' in form) || !('ok' in form) || !form.ok) return;
 		if (form.action === 'replaceLanes') editSwimId = null;
 		if (form.action === 'updateRelease') releaseDialogOpen = false;
 		if (form.action === 'addSwim') addSwimDialogOpen = false;
+		if (form.action === 'updateSwimLocation') editLocationSwimId = null;
 	});
+
+	// Retained location-field values + errors after a failed ?/updateSwimLocation.
+	const locationEditErrors = $derived(
+		form && 'action' in form && form.action === 'updateSwimLocation' && 'fieldErrors' in form
+			? (form.fieldErrors as Record<string, string>)
+			: {}
+	);
+	const locationEditValues = $derived(
+		form && 'action' in form && form.action === 'updateSwimLocation' && 'values' in form
+			? (form.values as {
+					locationName?: string;
+					locationAddress?: string;
+					locationLat?: string;
+					locationLng?: string;
+			  })
+			: undefined
+	);
+	const locationEditSwimId = $derived(
+		form && 'action' in form && form.action === 'updateSwimLocation' && 'swimId' in form
+			? (form.swimId as string)
+			: null
+	);
 
 	const laneEditErrors = $derived(
 		form && 'action' in form && form.action === 'replaceLanes' && 'fieldErrors' in form
@@ -433,6 +466,22 @@
 							dateError={addSwimErrors.swimDate}
 							timeError={addSwimErrors.swimTime}
 						/>
+						<details class="location-optional">
+							<summary><IconMapPin aria-hidden="true" /> Location (optional)</summary>
+							<LocationFields
+								idPrefix="add-swim-loc"
+								locations={data.locations}
+								values={addSwimValues
+									? {
+											name: addSwimValues.locationName ?? '',
+											address: addSwimValues.locationAddress ?? '',
+											lat: addSwimValues.locationLat ?? '',
+											lng: addSwimValues.locationLng ?? ''
+										}
+									: undefined}
+								errors={addSwimErrors}
+							/>
+						</details>
 					{/key}
 					<div class="flex justify-end">
 						<Button type="submit"><IconPlus aria-hidden="true" /> Add swim</Button>
@@ -478,6 +527,13 @@
 									{formatDate(swim.swimDate)}
 									<span class="swim-time">· {formatTime(swim.swimTime)}</span>
 								</h2>
+								{#if swim.location}
+									<span class="swim-location">
+										<IconMapPin aria-hidden="true" /> {swim.location.name}
+									</span>
+								{:else}
+									<span class="swim-location swim-location-empty">No location set</span>
+								{/if}
 								<Badge
 									variant="outline"
 									class={metaBadgeClass}
@@ -487,6 +543,62 @@
 								</Badge>
 							</div>
 							<div class="swim-actions">
+								<Dialog
+									open={editLocationSwimId === swim.swimId}
+									onOpenChange={(v) => (editLocationSwimId = v ? swim.swimId : null)}
+								>
+									<DialogTrigger
+										type="button"
+										class={cn(buttonVariants({ variant: 'outline' }), 'min-h-11 px-4 text-sm')}
+									>
+										<IconMapPin aria-hidden="true" /> Location
+									</DialogTrigger>
+									<DialogContent class="rounded-xl sm:max-w-md">
+										<DialogHeader>
+											<DialogTitle>Swim location</DialogTitle>
+											<DialogDescription>
+												{formatDate(swim.swimDate)} at {formatTime(swim.swimTime)} — where this swim
+												takes place. Shown on the sign-up page with a map. A location name matches
+												an existing saved location (ignoring case/spacing) and updates it.
+											</DialogDescription>
+										</DialogHeader>
+										{#key form}
+											<form
+												method="POST"
+												action="?/updateSwimLocation"
+												use:enhance
+												class="flex flex-col gap-4"
+											>
+												<input type="hidden" name="swimId" value={swim.swimId} />
+												<LocationFields
+													idPrefix="loc-{swim.swimId}"
+													locations={data.locations}
+													values={locationEditSwimId === swim.swimId && locationEditValues
+														? {
+																name: locationEditValues.locationName ?? '',
+																address: locationEditValues.locationAddress ?? '',
+																lat: locationEditValues.locationLat ?? '',
+																lng: locationEditValues.locationLng ?? ''
+															}
+														: swim.location
+															? {
+																	name: swim.location.name,
+																	address: swim.location.address,
+																	lat: String(swim.location.lat),
+																	lng: String(swim.location.lng)
+																}
+															: undefined}
+													errors={locationEditSwimId === swim.swimId
+														? locationEditErrors
+														: {}}
+												/>
+												<div class="flex justify-end">
+													<Button type="submit">Save location</Button>
+												</div>
+											</form>
+										{/key}
+									</DialogContent>
+								</Dialog>
 								<Dialog
 									open={editSwimId === swim.swimId}
 									onOpenChange={(v) => (editSwimId = v ? swim.swimId : null)}
@@ -735,6 +847,49 @@
 	.swim-time {
 		color: var(--color-muted);
 		font-weight: 500;
+	}
+
+	/* The swim's venue next to its title (map-pin + name). */
+	.swim-location {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		font-size: 0.8125rem;
+		font-weight: 500;
+		color: var(--color-muted);
+		min-width: 0;
+	}
+
+	.swim-location :global(svg) {
+		width: 0.875rem;
+		height: 0.875rem;
+		flex-shrink: 0;
+		color: var(--color-brand);
+	}
+
+	.swim-location-empty {
+		font-style: italic;
+	}
+
+	/* Optional location section inside the add-swim dialog. */
+	.location-optional summary {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.375rem;
+		cursor: pointer;
+		font-size: 0.875rem;
+		font-weight: 600;
+		color: var(--color-brand);
+		min-height: 44px;
+	}
+
+	.location-optional summary :global(svg) {
+		width: 1rem;
+		height: 1rem;
+	}
+
+	.location-optional[open] summary {
+		margin-bottom: 0.75rem;
 	}
 
 	.swim-actions {

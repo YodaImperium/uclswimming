@@ -25,7 +25,7 @@
 		}[];
 	}
 
-	/** Where a swim takes place. DUMMY data until the data model carries it. */
+	/** Where a swim takes place — the swim's persisted location (from the DB). */
 	export interface SwimLocation {
 		name: string;
 		address: string;
@@ -65,8 +65,13 @@
 	// list) with the swim's location and a map.
 
 	let detailsDialog: HTMLDialogElement | undefined = $state();
+	// The MapLibre map is only mounted while the dialog is open — a map created
+	// in a display:none dialog has a 0x0 container and would render blank.
+	// (<dialog> fires `close` but no `open` event, so openDetails sets the flag.)
+	let detailsOpen = $state(false);
 
 	function openDetails() {
+		detailsOpen = true;
 		detailsDialog?.showModal();
 	}
 
@@ -150,6 +155,7 @@
 		class="details-dialog"
 		bind:this={detailsDialog}
 		onclick={closeOnBackdrop}
+		onclose={() => (detailsOpen = false)}
 		aria-label="Details for {formatDate(swim.swimDate)} at {formatTime(swim.swimTime)}"
 	>
 		<header class="details-head">
@@ -162,7 +168,7 @@
 			</button>
 		</header>
 		<div class="details-body">
-			{#if location}
+			{#if detailsOpen && location}
 				<div class="location-block">
 					<IconMapPin class="mt-0.5 size-5 shrink-0 text-brand" aria-hidden="true" />
 					<div class="location-text">
