@@ -25,7 +25,7 @@
 		}[];
 	}
 
-	/** Where a swim takes place. DUMMY data until the data model carries it. */
+	/** Where a swim takes place — the swim's persisted location (from the DB). */
 	export interface SwimLocation {
 		name: string;
 		address: string;

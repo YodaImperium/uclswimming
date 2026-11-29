@@ -15,7 +15,7 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { db as defaultDb } from '../db';
-import { claim, lane, shareLink, signupEvent, spot, swim } from '../db/schema';
+import { claim, lane, location, shareLink, signupEvent, spot, swim } from '../db/schema';
 
 /** The Drizzle database handle type (shared singleton or a transaction). */
 export type Database = typeof defaultDb;
@@ -34,6 +34,11 @@ export type CreateWeekResult =
 
 export type AddSwimResult =
 	| { ok: true; swimId: string }
+	| { ok: false; error: 'validation'; fieldErrors: FieldError[] }
+	| { ok: false; error: 'not_found'; message: string };
+
+export type UpdateSwimLocationResult =
+	| { ok: true }
 	| { ok: false; error: 'validation'; fieldErrors: FieldError[] }
 	| { ok: false; error: 'not_found'; message: string };
 
@@ -75,11 +80,26 @@ export interface SwimAvailability {
 	lanes: LaneAvailability[];
 }
 
+/** A location as submitted for editing (not yet persisted). */
+export interface SwimLocationInput {
+	name: string;
+	address: string;
+	lat: number;
+	lng: number;
+}
+
+/** A persisted location, as shown on the sign-up page and in the admin. */
+export interface SwimLocationView extends SwimLocationInput {
+	locationId: string;
+}
+
 /** A swim with per-lane occupant lists (public attendee view). */
 export interface SwimWithOccupants {
 	swimId: string;
 	swimDate: string;
 	swimTime: string;
+	/** The venue this swim takes place at; null when none is set. */
+	location: SwimLocationView | null;
 	lanes: LaneWithOccupants[];
 }
 
@@ -123,6 +143,8 @@ export interface AdminSwimView {
 	swimId: string;
 	swimDate: string;
 	swimTime: string;
+	/** The venue this swim takes place at; null when none is set. */
+	location: SwimLocationView | null;
 	lanes: AdminLaneView[];
 }
 
@@ -203,6 +225,41 @@ const addSwimSchema = z.object({
 		.regex(timeOfDay, 'swim time must be a time of day (HH:MM)')
 });
 
+/**
+ * A swim's venue: name 1..120 and address 1..200 after trimming, coordinates
+ * within the valid lat/lng ranges (mirrors the `location` table CHECKs).
+ */
+const locationInputSchema = z.object({
+	name: z
+		.string({ error: 'location name is required' })
+		.trim()
+		.min(1, 'location name is required')
+		.max(120, 'location name must be at most 120 characters'),
+	address: z
+		.string({ error: 'location address is required' })
+		.trim()
+		.min(1, 'location address is required')
+		.max(200, 'location address must be at most 200 characters'),
+	lat: z
+		.number({ error: 'latitude is required' })
+		.min(-90, 'latitude must be between -90 and 90')
+		.max(90, 'latitude must be between -90 and 90'),
+	lng: z
+		.number({ error: 'longitude is required' })
+		.min(-180, 'longitude must be between -180 and 180')
+		.max(180, 'longitude must be between -180 and 180')
+});
+
+/** Validate a location input; returns field errors keyed `location.<field>`. */
+function validateLocationInput(raw: unknown): FieldError[] {
+	const parsed = locationInputSchema.safeParse(raw);
+	if (parsed.success) return [];
+	return parsed.error.issues.map((issue) => ({
+		field: `location.${String(issue.path[0] ?? 'form')}`,
+		message: issue.message
+	}));
+}
+
 export interface CreateWeekInput {
 	releaseTime?: string | Date | null;
 }
@@ -210,6 +267,13 @@ export interface CreateWeekInput {
 export interface AddSwimInput {
 	swimDate?: string | null;
 	swimTime?: string | null;
+	/** Optional venue for the swim; null/undefined leaves it without one. */
+	location?: SwimLocationInput | null;
+}
+
+export interface UpdateSwimLocationInput {
+	/** The new location; null CLEARS the swim's location. */
+	location?: SwimLocationInput | null;
 }
 
 export interface CreateWeekWithSwimsInput {
@@ -320,7 +384,8 @@ export class EventService {
 		}
 
 		const fieldErrors: FieldError[] = [];
-		const swims: { swimDate: string; swimTime: string }[] = [];
+		const swims: { swimDate: string; swimTime: string; location: SwimLocationInput | null }[] =
+			[];
 		for (const [index, raw] of (input.swims ?? []).entries()) {
 			const parsed = addSwimSchema.safeParse({
 				swimDate: raw.swimDate ?? undefined,
@@ -348,7 +413,21 @@ export class EventService {
 					message: `swim ${index + 1}: the swim must be at or after the week’s release time`
 				});
 			}
-			swims.push({ swimDate, swimTime });
+			let swimLocation: SwimLocationInput | null = null;
+			if (raw.location != null) {
+				const locParsed = locationInputSchema.safeParse(raw.location);
+				if (!locParsed.success) {
+					for (const issue of locParsed.error.issues) {
+						fieldErrors.push({
+							field: `location.${String(issue.path[0] ?? 'form')}`,
+							message: `swim ${index + 1}: ${issue.message}`
+						});
+					}
+				} else {
+					swimLocation = locParsed.data;
+				}
+			}
+			swims.push({ swimDate, swimTime, location: swimLocation });
 		}
 		if (fieldErrors.length > 0) {
 			return { ok: false, error: 'validation', fieldErrors };
@@ -364,10 +443,11 @@ export class EventService {
 			await tx.insert(shareLink).values({ eventId: week.id, token: generateToken() });
 
 			const swimIds: string[] = [];
-			for (const { swimDate, swimTime } of swims) {
+			for (const { swimDate, swimTime, location: swimLocation } of swims) {
+				const locationId = swimLocation ? await this.resolveLocationId(tx, swimLocation) : null;
 				const [created] = await tx
 					.insert(swim)
-					.values({ eventId: week.id, swimDate, swimTime })
+					.values({ eventId: week.id, swimDate, swimTime, locationId })
 					.returning({ id: swim.id });
 
 				// Identical default lane seeding as addSwim.
@@ -448,14 +528,31 @@ export class EventService {
 			});
 		}
 
+		// The optional location must be valid when given.
+		let swimLocation: SwimLocationInput | null = null;
+		if (input.location != null) {
+			const locParsed = locationInputSchema.safeParse(input.location);
+			if (!locParsed.success) {
+				for (const issue of locParsed.error.issues) {
+					fieldErrors.push({
+						field: `location.${String(issue.path[0] ?? 'form')}`,
+						message: issue.message
+					});
+				}
+			} else {
+				swimLocation = locParsed.data;
+			}
+		}
+
 		if (fieldErrors.length > 0) {
 			return { ok: false, error: 'validation', fieldErrors };
 		}
 
 		const swimId = await this.db.transaction(async (tx) => {
+			const locationId = swimLocation ? await this.resolveLocationId(tx, swimLocation) : null;
 			const [created] = await tx
 				.insert(swim)
-				.values({ eventId: weekId, swimDate, swimTime })
+				.values({ eventId: weekId, swimDate, swimTime, locationId })
 				.returning({ id: swim.id });
 
 			for (const laneName of DEFAULT_LANES) {
@@ -493,6 +590,104 @@ export class EventService {
 			return { ok: false, error: 'not_found', message: 'Swim not found in this week' };
 		}
 		return { ok: true };
+	}
+
+	/**
+	 * Change (or clear) a swim's LOCATION. The swim must exist AND belong to the
+	 * given week (scoped like removeSwim, so an id from another week cannot be
+	 * edited through this week's page). A null location clears the reference;
+	 * otherwise the location is validated, then resolved by name (see
+	 * resolveLocationId) and the swim is pointed at it. A single guarded UPDATE
+	 * does the write.
+	 */
+	async updateSwimLocation(
+		weekId: string,
+		swimId: string,
+		input: UpdateSwimLocationInput
+	): Promise<UpdateSwimLocationResult> {
+		const swims = await this.db
+			.select({ id: swim.id })
+			.from(swim)
+			.where(and(eq(swim.id, swimId), eq(swim.eventId, weekId)))
+			.limit(1);
+		if (swims.length === 0) {
+			return { ok: false, error: 'not_found', message: 'Swim not found in this week' };
+		}
+
+		let locationId: string | null = null;
+		if (input.location != null) {
+			const fieldErrors = validateLocationInput(input.location);
+			if (fieldErrors.length > 0) {
+				return { ok: false, error: 'validation', fieldErrors };
+			}
+			locationId = await this.resolveLocationId(this.db, input.location);
+		}
+
+		await this.db.update(swim).set({ locationId }).where(eq(swim.id, swims[0].id));
+		return { ok: true };
+	}
+
+	/**
+	 * List every persisted location (the admin's "use a saved location" picker),
+	 * ordered by name.
+	 */
+	async listLocations(): Promise<SwimLocationView[]> {
+		return await this.db
+			.select({
+				locationId: location.id,
+				name: location.name,
+				address: location.address,
+				lat: location.lat,
+				lng: location.lng
+			})
+			.from(location)
+			.orderBy(asc(location.name));
+	}
+
+	/**
+	 * Resolve a location input to a location row id: find by normalized name
+	 * (trimmed + lowercased — the location_name_unique index enforces it) or
+	 * insert a new row. When the name matches an existing row, its address and
+	 * coordinates are refreshed, so editing a swim's location updates the
+	 * shared venue for every swim at it. Accepts the shared db handle or a
+	 * transaction (addSwim / createWeekWithSwims resolve inside their tx).
+	 */
+	private async resolveLocationId(
+		db: Pick<Database, 'select' | 'insert' | 'update'>,
+		input: SwimLocationInput
+	): Promise<string> {
+		const name = input.name.trim();
+		const key = name.toLowerCase();
+		const findByKey = () =>
+			db
+				.select({ id: location.id })
+				.from(location)
+				.where(sql`lower(btrim(${location.name})) = ${key}`)
+				.limit(1);
+
+		const existing = await findByKey();
+		if (existing.length > 0) {
+			await db
+				.update(location)
+				.set({ address: input.address.trim(), lat: input.lat, lng: input.lng })
+				.where(eq(location.id, existing[0].id));
+			return existing[0].id;
+		}
+
+		try {
+			const [created] = await db
+				.insert(location)
+				.values({ name, address: input.address.trim(), lat: input.lat, lng: input.lng })
+				.returning({ id: location.id });
+			return created.id;
+		} catch (err) {
+			// A concurrent insert won the race on the unique name index — reuse it.
+			if (isUniqueViolation(err)) {
+				const again = await findByKey();
+				if (again.length > 0) return again[0].id;
+			}
+			throw err;
+		}
 	}
 
 	/**
@@ -747,11 +942,18 @@ export class EventService {
 	 */
 	async swimsWithOccupants(weekId: string, now: Date = new Date()): Promise<SwimWithOccupants[]> {
 		const swims = await this.db
-			.select({ id: swim.id, swimDate: swim.swimDate, swimTime: swim.swimTime })
+			.select({
+				id: swim.id,
+				swimDate: swim.swimDate,
+				swimTime: swim.swimTime,
+				locationId: swim.locationId
+			})
 			.from(swim)
 			.where(eq(swim.eventId, weekId))
 			.orderBy(asc(swim.swimDate), asc(swim.swimTime));
 		if (swims.length === 0) return [];
+
+		const locationById = await this.locationsById(swims.map((s) => s.locationId));
 
 		const swimIds = swims.map((s) => s.id);
 		const lanes = await this.db
@@ -759,7 +961,13 @@ export class EventService {
 			.from(lane)
 			.where(inArray(lane.swimId, swimIds));
 		if (lanes.length === 0) {
-			return swims.map((s) => ({ swimId: s.id, swimDate: s.swimDate, swimTime: s.swimTime, lanes: [] }));
+			return swims.map((s) => ({
+				swimId: s.id,
+				swimDate: s.swimDate,
+				swimTime: s.swimTime,
+				location: s.locationId ? (locationById.get(s.locationId) ?? null) : null,
+				lanes: []
+			}));
 		}
 		const laneIds = lanes.map((l) => l.id);
 
@@ -808,8 +1016,32 @@ export class EventService {
 			swimId: s.id,
 			swimDate: s.swimDate,
 			swimTime: s.swimTime,
+			location: s.locationId ? (locationById.get(s.locationId) ?? null) : null,
 			lanes: lanesBySwim.get(s.id) ?? []
 		}));
+	}
+
+	/**
+	 * Batch-fetch the locations referenced by the given (possibly null) ids into
+	 * a Map keyed by location id — one query for a whole week instead of one per
+	 * swim (same serverless round-trip reasoning as the lane/occupant batches).
+	 */
+	private async locationsById(
+		locationIds: (string | null)[]
+	): Promise<Map<string, SwimLocationView>> {
+		const ids = [...new Set(locationIds.filter((id): id is string => id !== null))];
+		if (ids.length === 0) return new Map();
+		const rows = await this.db
+			.select({
+				locationId: location.id,
+				name: location.name,
+				address: location.address,
+				lat: location.lat,
+				lng: location.lng
+			})
+			.from(location)
+			.where(inArray(location.id, ids));
+		return new Map(rows.map((r) => [r.locationId, r]));
 	}
 
 	/**
@@ -863,15 +1095,28 @@ export class EventService {
 		const week = weeks[0];
 
 		const swims = await this.db
-			.select({ id: swim.id, swimDate: swim.swimDate, swimTime: swim.swimTime })
+			.select({
+				id: swim.id,
+				swimDate: swim.swimDate,
+				swimTime: swim.swimTime,
+				locationId: swim.locationId
+			})
 			.from(swim)
 			.where(eq(swim.eventId, weekId))
 			.orderBy(asc(swim.swimDate), asc(swim.swimTime));
 
+		const locationById = await this.locationsById(swims.map((s) => s.locationId));
+
 		const swimViews: AdminSwimView[] = [];
 		for (const s of swims) {
 			const lanes = await this.adminLaneViews(s.id, now);
-			swimViews.push({ swimId: s.id, swimDate: s.swimDate, swimTime: s.swimTime, lanes });
+			swimViews.push({
+				swimId: s.id,
+				swimDate: s.swimDate,
+				swimTime: s.swimTime,
+				location: s.locationId ? (locationById.get(s.locationId) ?? null) : null,
+				lanes
+			});
 		}
 
 		return { ok: true, week, swims: swimViews };

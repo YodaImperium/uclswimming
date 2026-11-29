@@ -7,6 +7,7 @@ import {
 	date,
 	time,
 	timestamp,
+	doublePrecision,
 	uniqueIndex,
 	index,
 	check
@@ -31,6 +32,32 @@ export const signupEvent = pgTable('signup_event', {
 });
 
 /**
+ * location — a named venue where a swim takes place: display name, street
+ * address, and map coordinates (shown on the sign-up page with an embedded
+ * map). Swims reference a location via swim.location_id, so several swims
+ * (across weeks) can share one venue while each swim can also have its own.
+ * The name is the location's identity: unique case-insensitively after
+ * trimming, so "UCL Pool" and " ucl pool " resolve to the same row.
+ */
+export const location = pgTable(
+	'location',
+	{
+		id: uuid('id').defaultRandom().primaryKey(),
+		name: text('name').notNull(),
+		address: text('address').notNull(),
+		lat: doublePrecision('lat').notNull(),
+		lng: doublePrecision('lng').notNull()
+	},
+	(t) => [
+		check('location_name_length', sql`char_length(btrim(${t.name})) between 1 and 120`),
+		check('location_address_length', sql`char_length(btrim(${t.address})) between 1 and 200`),
+		check('location_lat_range', sql`${t.lat} between -90 and 90`),
+		check('location_lng_range', sql`${t.lng} between -180 and 180`),
+		uniqueIndex('location_name_unique').on(sql`lower(btrim(${t.name}))`)
+	]
+);
+
+/**
  * swim — a single dated, timed session within a week.
  *
  * Multiple swims may share a calendar date (e.g. a morning and an evening
@@ -38,6 +65,10 @@ export const signupEvent = pgTable('signup_event', {
  * is no longer a table CHECK — release lives on the week and the date/time on
  * the swim — so it is enforced in EventService.addSwim against the week's stored
  * release time.
+ *
+ * locationId points at the venue; NULL means "no location set yet" (the
+ * sign-up page then simply shows no location block). Deleting a location
+ * sets the referencing swims' location_id to NULL (never cascades to swims).
  */
 export const swim = pgTable(
 	'swim',
@@ -47,9 +78,10 @@ export const swim = pgTable(
 			.notNull()
 			.references(() => signupEvent.id, { onDelete: 'cascade' }),
 		swimDate: date('swim_date').notNull(),
-		swimTime: time('swim_time').notNull()
+		swimTime: time('swim_time').notNull(),
+		locationId: uuid('location_id').references(() => location.id, { onDelete: 'set null' })
 	},
-	(t) => [index('swim_by_event').on(t.eventId)]
+	(t) => [index('swim_by_event').on(t.eventId), index('swim_by_location').on(t.locationId)]
 );
 
 /**
@@ -181,6 +213,9 @@ export const socialEvent = pgTable(
 // `SignupEvent` is a week (the table keeps its historical name).
 export type SignupEvent = typeof signupEvent.$inferSelect;
 export type NewSignupEvent = typeof signupEvent.$inferInsert;
+
+export type Location = typeof location.$inferSelect;
+export type NewLocation = typeof location.$inferInsert;
 
 export type Swim = typeof swim.$inferSelect;
 export type NewSwim = typeof swim.$inferInsert;

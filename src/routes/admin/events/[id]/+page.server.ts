@@ -18,7 +18,9 @@ import { requireAdmin } from '../../../../lib/server/auth';
 import {
 	EventService,
 	type AdminSwimView,
-	type FieldError
+	type FieldError,
+	type SwimLocationInput,
+	type SwimLocationView
 } from '../../../../lib/server/services/event-service';
 import { ClaimService } from '../../../../lib/server/services/claim-service';
 import type { Actions, PageServerLoad } from './$types';
@@ -28,6 +30,8 @@ interface AdminWeekPageData {
 	swims: AdminSwimView[];
 	/** Full share URL for this week (created on first read), for the inline copy bar. */
 	shareUrl: string;
+	/** Every saved location, for the "use a saved location" picker in the forms. */
+	locations: SwimLocationView[];
 }
 
 export const load: PageServerLoad = async ({
@@ -38,17 +42,20 @@ export const load: PageServerLoad = async ({
 	// Req 14.5: this view reveals the claimant identity for each occupied spot —
 	// authorize the administrator before loading it.
 	requireAdmin(locals, url.pathname + url.search);
-	const result = await new EventService().getWeekForAdmin(params.id);
+	const eventService = new EventService();
+	const result = await eventService.getWeekForAdmin(params.id);
 
 	if (!result.ok) {
 		throw error(404, 'This sign-up week could not be found.');
 	}
 
 	// getOrCreateShareLink WRITES a token on first use — authorized above (Req 14.4).
-	const share = await new EventService().getOrCreateShareLink(params.id);
+	const share = await eventService.getOrCreateShareLink(params.id);
 	const shareUrl = share.ok ? `${url.origin}/e/${share.token}` : '';
 
-	return { week: result.week, swims: result.swims, shareUrl };
+	const locations = await eventService.listLocations();
+
+	return { week: result.week, swims: result.swims, shareUrl, locations };
 };
 
 /**
@@ -74,17 +81,61 @@ function combineReleaseDateTime(date: string, time: string): string | null {
 	return `${date}T${hhmmss}Z`;
 }
 
+/** The location fields as submitted, for retaining values after a failed submit. */
+interface LocationFormValues {
+	locationName: string;
+	locationAddress: string;
+	locationLat: string;
+	locationLng: string;
+}
+
+/**
+ * Read the optional location fields (locationName/locationAddress/locationLat/
+ * locationLng) from a form. When ALL four are empty the location is null — for
+ * addSwim that means "no location", for updateSwimLocation it means "clear".
+ * Empty coordinate fields become NaN so the service's number validation
+ * reports them instead of silently treating them as 0.
+ */
+function readLocationFields(form: FormData): {
+	location: SwimLocationInput | null;
+	values: LocationFormValues;
+} {
+	const locationName = String(form.get('locationName') ?? '').trim();
+	const locationAddress = String(form.get('locationAddress') ?? '').trim();
+	const locationLat = String(form.get('locationLat') ?? '').trim();
+	const locationLng = String(form.get('locationLng') ?? '').trim();
+	const values: LocationFormValues = { locationName, locationAddress, locationLat, locationLng };
+	if (!locationName && !locationAddress && !locationLat && !locationLng) {
+		return { location: null, values };
+	}
+	return {
+		location: {
+			name: locationName,
+			address: locationAddress,
+			lat: locationLat === '' ? NaN : Number(locationLat),
+			lng: locationLng === '' ? NaN : Number(locationLng)
+		},
+		values
+	};
+}
+
 export const actions: Actions = {
 	// Req 1/2 — add a swim (a dated session) to this week; auto-seeds the default
-	// lanes. Reads `swimDate` + `swimTime`, calls EventService.addSwim, surfacing
-	// the date/release validation errors while retaining the entered values.
+	// lanes. Reads `swimDate` + `swimTime` plus the optional location fields,
+	// calls EventService.addSwim, surfacing the date/release/location validation
+	// errors while retaining the entered values.
 	addSwim: async ({ request, params, locals, url }) => {
 		requireAdmin(locals, url.pathname + url.search);
 		const form = await request.formData();
 		const swimDate = String(form.get('swimDate') ?? '');
 		const swimTime = String(form.get('swimTime') ?? '');
+		const { location: swimLocation, values: locationValues } = readLocationFields(form);
 
-		const result = await new EventService().addSwim(params.id, { swimDate, swimTime });
+		const result = await new EventService().addSwim(params.id, {
+			swimDate,
+			swimTime,
+			location: swimLocation
+		});
 
 		if (!result.ok) {
 			if (result.error === 'not_found') {
@@ -95,13 +146,40 @@ export const actions: Actions = {
 				action: 'addSwim',
 				error: 'validation',
 				fieldErrors: toFieldErrorMap(result.fieldErrors),
-				values: { swimDate, swimTime }
+				values: { swimDate, swimTime, ...locationValues }
 			});
 		}
 
 		// No redirect: with `use:enhance` SvelteKit re-runs load in place, so the
 		// admin keeps their scroll position and drag-and-drop context.
 		return { ok: true, action: 'addSwim' as const };
+	},
+
+	// Change (or clear) one swim's location. Reads `swimId` + the four location
+	// fields; an empty name clears the swim's location. Scoped to this week by
+	// the service, so a swim id from another week is a 404.
+	updateSwimLocation: async ({ request, params, locals, url }) => {
+		requireAdmin(locals, url.pathname + url.search);
+		const form = await request.formData();
+		const swimId = String(form.get('swimId') ?? '');
+		const { location, values } = readLocationFields(form);
+
+		const result = await new EventService().updateSwimLocation(params.id, swimId, { location });
+
+		if (!result.ok) {
+			if (result.error === 'not_found') {
+				throw error(404, 'This swim could not be found.');
+			}
+			return fail(400, {
+				action: 'updateSwimLocation',
+				error: 'validation',
+				swimId,
+				fieldErrors: toFieldErrorMap(result.fieldErrors),
+				values
+			});
+		}
+
+		return { ok: true, action: 'updateSwimLocation' as const, swimId };
 	},
 
 	// Remove a swim from this week (cascades its lanes, spots, and claims).

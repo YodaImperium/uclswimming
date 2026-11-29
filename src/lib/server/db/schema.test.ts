@@ -145,6 +145,83 @@ describe.skipIf(!hasRealDb)('schema constraints (real PostgreSQL)', () => {
 		await expect(promise).rejects.toMatchObject({ code: PG_FK_VIOLATION });
 	});
 
+	// --- location: a swim's venue, referenced by swim.location_id -----------
+
+	it('creates a swim without a location (location_id is nullable)', async () => {
+		const swimId = await makeSwim(await makeWeek());
+		const rows = await sql<{ location_id: string | null }[]>`
+			SELECT location_id FROM swim WHERE id = ${swimId}
+		`;
+		expect(rows[0].location_id).toBeNull();
+	});
+
+	it('rejects a swim whose location_id does not exist (FK violation 23503)', async () => {
+		const eventId = await makeWeek();
+		const promise = sql`
+			INSERT INTO swim (event_id, swim_date, swim_time, location_id)
+			VALUES (${eventId}, '2999-01-01', '18:00:00', '00000000-0000-0000-0000-000000000000')
+		`;
+		await expect(promise).rejects.toMatchObject({ code: PG_FK_VIOLATION });
+	});
+
+	it('rejects a location with an empty name after trimming (CHECK 23514)', async () => {
+		const promise = sql`
+			INSERT INTO location (name, address, lat, lng)
+			VALUES ('   ', 'Some address', 51.5, -0.1)
+		`;
+		await expect(promise).rejects.toMatchObject({ code: PG_CHECK_VIOLATION });
+	});
+
+	it('rejects a location name longer than 120 characters (CHECK 23514)', async () => {
+		const promise = sql`
+			INSERT INTO location (name, address, lat, lng)
+			VALUES (${'x'.repeat(121)}, 'Some address', 51.5, -0.1)
+		`;
+		await expect(promise).rejects.toMatchObject({ code: PG_CHECK_VIOLATION });
+	});
+
+	it('rejects out-of-range coordinates (CHECK 23514)', async () => {
+		await expect(sql`
+			INSERT INTO location (name, address, lat, lng)
+			VALUES ('Bad Lat', 'Some address', 91, -0.1)
+		`).rejects.toMatchObject({ code: PG_CHECK_VIOLATION });
+		await expect(sql`
+			INSERT INTO location (name, address, lat, lng)
+			VALUES ('Bad Lng', 'Some address', 51.5, -181)
+		`).rejects.toMatchObject({ code: PG_CHECK_VIOLATION });
+	});
+
+	it('rejects a duplicate location name ignoring case and whitespace (unique 23505)', async () => {
+		await sql`
+			INSERT INTO location (name, address, lat, lng)
+			VALUES ('Dup Pool', 'Some address', 51.5, -0.1)
+		`;
+		const promise = sql`
+			INSERT INTO location (name, address, lat, lng)
+			VALUES (' dup POOL ', 'Other address', 51.5, -0.1)
+		`;
+		await expect(promise).rejects.toMatchObject({ code: PG_UNIQUE_VIOLATION });
+	});
+
+	it('sets swim.location_id to NULL when its location is deleted (ON DELETE set null)', async () => {
+		const eventId = await makeWeek();
+		const [loc] = await sql<{ id: string }[]>`
+			INSERT INTO location (name, address, lat, lng)
+			VALUES ('Set Null Pool', 'Some address', 51.5, -0.1)
+			RETURNING id
+		`;
+		const [swimRow] = await sql<{ id: string }[]>`
+			INSERT INTO swim (event_id, swim_date, swim_time, location_id)
+			VALUES (${eventId}, '2999-01-01', '18:00:00', ${loc.id})
+			RETURNING id
+		`;
+		await sql`DELETE FROM location WHERE id = ${loc.id}`;
+		const rows = await sql<{ location_id: string | null }[]>`
+			SELECT location_id FROM swim WHERE id = ${swimRow.id}
+		`;
+		expect(rows[0].location_id).toBeNull();
+	});
+
 	// --- lane: now requires a swim_id, and uniqueness is per SWIM ------------
 
 	it('rejects a lane whose swim_id does not exist (FK violation 23503)', async () => {
