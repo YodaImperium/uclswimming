@@ -4,7 +4,7 @@
 
 # UCL Swimming
 
-**Lane sign-ups for a university swimming club — fast, mobile-first, and race-safe.**
+**Lane sign-ups for a university swimming club — fast, mobile-first.**
 
 [![SvelteKit](https://img.shields.io/badge/SvelteKit-FF3E00?logo=sveltekit&logoColor=white)](https://svelte.dev/docs/kit)
 [![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
@@ -26,7 +26,6 @@ UCL Swimming is a small full-stack web app that lets a university swimming club 
 - **Public home page** — upcoming swim weeks with their release times and open / not-yet-open status, plus club socials.
 - **One share link per week** (`/e/{token}`) — members see every swim in the week with its lanes and currently free spots.
 - **Fast-claim, sign-in-after** — claiming a spot needs no account up front: the spot is reserved for 3 minutes while you authenticate.
-- **Race-safe capacity** — enforced by PostgreSQL itself (partial unique index + `SELECT … FOR UPDATE SKIP LOCKED`), so a lane can never be overbooked, even under simultaneous claims. Each member can hold at most one active claim per week.
 - **Release gating** — no claim is accepted before the week's release time, for everyone.
 - **Admin panel** (`/admin`, gated server-side) — dashboard with stats; create and edit weeks, swims and lanes; per-lane spot counts; member management (search, add, move, remove); share links; socials.
 - **Swim locations on a map** — venues are picked via address search (OpenStreetMap Nominatim) and shown on an embedded MapLibre map on the sign-up page.
