@@ -1,10 +1,10 @@
 <!--
-	EventCard — one sign-up week in the admin index list, built on the
-	shadcn-svelte Item rendered as a whole-row link (the `child` snippet puts
-	the item classes on the <a>). Left: a brand-soft date block for the first
-	swim day (or a calendar icon when the week has no swims yet). Middle:
-	title, optional description, optional badges. Right: a chevron.
-	Clicking navigates to the week's management page. Theme tokens only
+	EventCard — one sign-up week in a week list, built on the shadcn-svelte
+	Item. With `href` the whole row is a link (the `child` snippet puts the
+	item classes on the <a>); without it the row renders as a static <div>.
+	Left: a brand-soft date block for the first swim day (or a calendar icon
+	when the week has no swims yet). Middle: title, optional description,
+	optional badges. Right: a chevron on links only. Theme tokens only
 	(Req 10.3).
 -->
 <script lang="ts">
@@ -30,7 +30,8 @@
 		class: className = ''
 	}: {
 		title: string;
-		href: string;
+		/** Whole-row link target; omitted renders a static (non-link) card. */
+		href?: string;
 		/** First swim day as a { month, day } block, or null for no swims yet. */
 		date?: { month: string; day: string } | null;
 		description?: string;
@@ -44,7 +45,7 @@
 	class={cn('rounded-xl gap-3.5 px-4 py-3.5 [a]:hover:bg-brand-soft', className)}
 >
 	{#snippet child({ props })}
-		<a {...props} {href}>
+		<svelte:element this={href ? 'a' : 'div'} {...props} {href}>
 			<ItemMedia>
 				{#if date}
 					<span
@@ -76,9 +77,11 @@
 					</div>
 				{/if}
 			</ItemContent>
-			<ItemActions>
-				<IconChevronRight class="size-5 text-muted" aria-hidden="true" />
-			</ItemActions>
-		</a>
+			{#if href}
+				<ItemActions>
+					<IconChevronRight class="size-5 text-muted" aria-hidden="true" />
+				</ItemActions>
+			{/if}
+		</svelte:element>
 	{/snippet}
 </Item>
