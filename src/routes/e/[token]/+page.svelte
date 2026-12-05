@@ -133,6 +133,19 @@
 		return `${minutes}:${seconds.toString().padStart(2, '0')}`;
 	});
 
+	// The pending-reservation popup is a native modal <dialog>: opened via
+	// showModal() as soon as it renders, which makes the rest of the page inert
+	// (no clicks or focus behind the backdrop). Escape is swallowed via oncancel
+	// and there is no close affordance — it can only disappear when the grace
+	// timer runs out and `expired` swaps the branch.
+	let claimDialog: HTMLDialogElement | undefined = $state();
+
+	$effect(() => {
+		if (claimed && !confirmed && !expired && claimDialog && !claimDialog.open) {
+			claimDialog.showModal();
+		}
+	});
+
 	// --- Sign-up release status (week.releaseTime) ---------------------------
 	//
 	// The week's single release time is when sign-ups open: before it the hero
@@ -159,10 +172,10 @@
 	//
 	// Only the purely informational outcomes go through the sonner Toaster
 	// mounted below (bottom-left on desktop, full-width bottom on mobile).
-	// The login-flow toasts ("Spot reserved!" / "Reservation expired") keep the
-	// custom Toast component — they are sticky and carry the countdown and the
-	// sign-in link. Each action response replaces `form`, so comparing object
-	// identity fires exactly one toast per response.
+	// The login-flow notifications live in the markup instead: "Spot reserved!"
+	// is a non-dismissible modal popup (see below), "Reservation expired" keeps
+	// the custom sticky Toast. Each action response replaces `form`, so
+	// comparing object identity fires exactly one toast per response.
 
 	let handledForm: ActionData | null = null;
 
@@ -477,8 +490,13 @@
 	     Fired from the action result via the effect above. -->
 	<Toaster position="bottom-left" />
 
-	<!-- Login-flow toasts stay on the custom Toast component: sticky, with the
-	     countdown and the sign-in link (the reserved one stays until acted on). -->
+	<!-- Login-flow notifications. While a no-session reservation is pending, a
+	     MODAL popup blocks the rest of the page (showModal makes everything behind
+	     it inert) and cannot be exited — no close button, Escape swallowed, no
+	     backdrop dismiss. It only closes when the grace timer runs out, at which
+	     point the error toast below takes over. The pending_claim cookie carries
+	     a single reservation, so this keeps the signed-out flow graceful for ONE
+	     swim of the week; reserving further swims requires signing in first. -->
 	{#if claimed && !confirmed}
 		{#if expired}
 			<Toast variant="error" title="Reservation expired" role="alert" duration={0}>
@@ -486,15 +504,22 @@
 				<a class="btn-primary" href="/e/{data.token}">Try again</a>
 			</Toast>
 		{:else}
-			<Toast variant="warning" title="Spot reserved!" duration={0}>
-				Authenticate with UCL to keep your spot.
+			<dialog
+				class="claim-modal"
+				bind:this={claimDialog}
+				oncancel={(e) => e.preventDefault()}
+				aria-labelledby="claim-modal-title"
+				aria-describedby="claim-modal-desc"
+			>
+				<p class="claim-modal-title" id="claim-modal-title">Spot reserved!</p>
+				<p class="claim-modal-desc" id="claim-modal-desc">Authenticate with UCL to keep your spot.</p>
 				<div class="countdown" role="timer" aria-label="Time remaining to authenticate">
 					{countdown}
 				</div>
 				<a class="btn-primary" href="/auth/login?returnTo=/e/{data.token}">
 					Sign in with UCL
 				</a>
-			</Toast>
+			</dialog>
 		{/if}
 	{/if}
 
@@ -676,7 +701,73 @@
 	/* The share bar itself (truncated sign-up link + copy button) is a shadcn
 	 * input-group, styled entirely via utility classes in the markup. */
 
-	/* Countdown inside the "spot reserved" toast. */
+	/* Pending-reservation popup: native modal dialog — the backdrop dims and
+	 * blocks the page behind it, and the card itself has no close affordance.
+	 * It only closes when the grace timer expires and the branch unmounts it.
+	 * display:flex would override the UA's dialog:not([open]) rule, so it is
+	 * re-asserted (same pattern as SwimRow's details dialog). */
+	.claim-modal {
+		margin: auto;
+		width: min(92vw, 26rem);
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+		padding: 1.25rem 1.25rem 1.25rem 1.5rem;
+		border: 1px solid var(--color-border);
+		border-left: 4px solid var(--color-warning);
+		border-radius: 0.5rem;
+		background-color: var(--color-surface);
+		color: var(--color-text);
+		box-shadow: var(--shadow-pop);
+		text-align: center;
+		animation: claim-modal-in 0.18s ease-out both;
+	}
+
+	.claim-modal:not([open]) {
+		display: none;
+	}
+
+	.claim-modal::backdrop {
+		background-color: rgb(0 0 0 / 0.45);
+		backdrop-filter: blur(3px);
+	}
+
+	@keyframes claim-modal-in {
+		from {
+			opacity: 0;
+			transform: translateY(0.5rem) scale(0.98);
+		}
+		to {
+			opacity: 1;
+			transform: none;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.claim-modal {
+			animation: none;
+		}
+	}
+
+	.claim-modal-title {
+		margin: 0;
+		font-size: 0.9375rem;
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		color: var(--color-ink);
+	}
+
+	.claim-modal-desc {
+		margin: 0;
+		font-size: 0.8125rem;
+		color: var(--color-muted);
+	}
+
+	.claim-modal .btn-primary {
+		margin-top: 0.75rem;
+	}
+
+	/* Countdown inside the "spot reserved" popup. */
 	.countdown {
 		font-size: 2.5rem;
 		font-weight: 700;

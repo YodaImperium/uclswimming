@@ -3,7 +3,9 @@
 	stat tiles (weeks / swims / next release), quick actions, and a
 	status filter (All / Open now / Upcoming, the same shadcn ToggleGroup
 	pill pattern as the sign-up page's lane filter). Weeks render as
-	EventCards (shadcn Item rows with date block + badges).
+	EventCards (shadcn Item rows with date block + badges). Weeks whose
+	swims have all passed are tucked away under a collapsed "Past weeks"
+	flag that is not shown by default.
 
 	Mobile-first single column (Req 9); colours/fonts from theme tokens only
 	(Req 10.3) — shadcn primitives pick up the brand palette because
@@ -28,6 +30,8 @@
 	import IconPool from '@tabler/icons-svelte/icons/pool';
 	import IconClock from '@tabler/icons-svelte/icons/clock';
 	import IconCircleCheck from '@tabler/icons-svelte/icons/circle-check';
+	import IconChevronDown from '@tabler/icons-svelte/icons/chevron-down';
+	import IconHistory from '@tabler/icons-svelte/icons/history';
 
 	let { data }: { data: PageData } = $props();
 
@@ -52,8 +56,22 @@
 		return now !== null && releaseTime.getTime() <= now;
 	}
 
-	const openCount = $derived(data.weeks.filter((w) => isOpen(w.releaseTime)).length);
-	const upcomingCount = $derived(data.weeks.length - openCount);
+	/**
+	 * A week is past once its last swim day is before today (UTC); weeks
+	 * without swims are never past. Client-only like isOpen (now starts
+	 * null), so past weeks move under the collapsed flag after mount.
+	 */
+	function isPast(week: (typeof data.weeks)[number]): boolean {
+		if (now === null || !week.lastSwimDate) return false;
+		return week.lastSwimDate < new Date(now).toISOString().slice(0, 10);
+	}
+
+	/** Weeks still worth showing up front; past ones are tucked away below. */
+	const activeWeeks = $derived(data.weeks.filter((w) => !isPast(w)));
+	const pastWeeks = $derived(data.weeks.filter((w) => isPast(w)));
+
+	const openCount = $derived(activeWeeks.filter((w) => isOpen(w.releaseTime)).length);
+	const upcomingCount = $derived(activeWeeks.length - openCount);
 
 	/** The earliest week whose release time is still in the future (client-only). */
 	const nextUpcoming = $derived.by(() => {
@@ -68,8 +86,8 @@
 
 	const visibleWeeks = $derived(
 		weekFilter === 'all'
-			? data.weeks
-			: data.weeks.filter((w) => (weekFilter === 'open' ? isOpen(w.releaseTime) : !isOpen(w.releaseTime)))
+			? activeWeeks
+			: activeWeeks.filter((w) => (weekFilter === 'open' ? isOpen(w.releaseTime) : !isOpen(w.releaseTime)))
 	);
 
 	/** Pill styling for one filter option: brand-filled when selected
@@ -84,6 +102,8 @@
 	const openBadgeClass =
 		'bg-[color-mix(in_srgb,var(--color-success)_12%,var(--color-surface))] text-success';
 	const upcomingBadgeClass = 'bg-brand-soft text-brand';
+	const pastBadgeClass =
+		'bg-[color-mix(in_srgb,var(--color-muted)_12%,var(--color-surface))] text-muted';
 
 	function formatDate(ymd: string): string {
 		const d = new Date(`${ymd}T00:00:00Z`);
@@ -276,7 +296,7 @@
 				aria-label="Filter weeks by sign-up status"
 			>
 				<ToggleGroupItem value="all" class={filterItemClass}>
-					All ({data.weeks.length})
+					All ({activeWeeks.length})
 				</ToggleGroupItem>
 				<ToggleGroupItem value="open" class={filterItemClass}>
 					Open now ({openCount})
@@ -286,6 +306,40 @@
 				</ToggleGroupItem>
 			</ToggleGroup>
 		{/if}
+
+		{#snippet weekCard(week: (typeof data.weeks)[number])}
+			<li>
+				<EventCard
+					title={weekLabel(week)}
+					description={swimSummary(week)}
+					href="/admin/events/{week.id}"
+					date={week.firstSwimDate ? dateBlock(week.firstSwimDate) : null}
+				>
+					{#snippet badges()}
+						<Badge
+							variant="outline"
+							class={metaBadgeClass}
+							aria-label="Sign-ups release {formatDateTime(week.releaseTime)}"
+						>
+							<IconClock aria-hidden="true" />{formatDateTime(week.releaseTime)}
+						</Badge>
+						{#if isPast(week)}
+							<Badge class="{statusBadgeClass} {pastBadgeClass}">
+								<IconHistory aria-hidden="true" />Past
+							</Badge>
+						{:else if isOpen(week.releaseTime)}
+							<Badge class="{statusBadgeClass} {openBadgeClass}">
+								<IconCircleCheck aria-hidden="true" />Sign-ups open now
+							</Badge>
+						{:else}
+							<Badge class="{statusBadgeClass} {upcomingBadgeClass}">
+								<IconClock aria-hidden="true" />Upcoming
+							</Badge>
+						{/if}
+					{/snippet}
+				</EventCard>
+			</li>
+		{/snippet}
 
 		{#if data.weeks.length === 0}
 			<EmptyState
@@ -299,40 +353,92 @@
 					<Button href="/admin/events/new"><IconPlus aria-hidden="true" /> New week</Button>
 				{/snippet}
 			</EmptyState>
-		{:else if visibleWeeks.length === 0}
-			<EmptyState message="No weeks in this state right now." />
 		{:else}
-			<ul class="m-0 flex list-none flex-col gap-3 p-0" role="list">
-				{#each visibleWeeks as week (week.id)}
-					<li>
-						<EventCard
-							title={weekLabel(week)}
-							description={swimSummary(week)}
-							href="/admin/events/{week.id}"
-							date={week.firstSwimDate ? dateBlock(week.firstSwimDate) : null}
-						>
-							{#snippet badges()}
-								<Badge
-									variant="outline"
-									class={metaBadgeClass}
-									aria-label="Sign-ups release {formatDateTime(week.releaseTime)}"
-								>
-									<IconClock aria-hidden="true" />{formatDateTime(week.releaseTime)}
-								</Badge>
-								{#if isOpen(week.releaseTime)}
-									<Badge class="{statusBadgeClass} {openBadgeClass}">
-										<IconCircleCheck aria-hidden="true" />Sign-ups open now
-									</Badge>
-								{:else}
-									<Badge class="{statusBadgeClass} {upcomingBadgeClass}">
-										<IconClock aria-hidden="true" />Upcoming
-									</Badge>
-								{/if}
-							{/snippet}
-						</EventCard>
-					</li>
-				{/each}
-			</ul>
+			{#if visibleWeeks.length === 0 && weekFilter !== 'all'}
+				<EmptyState message="No weeks in this state right now." />
+			{:else if visibleWeeks.length > 0}
+				<ul class="m-0 flex list-none flex-col gap-3 p-0" role="list">
+					{#each visibleWeeks as week (week.id)}
+						{@render weekCard(week)}
+					{/each}
+				</ul>
+			{/if}
+
+			<!-- Past weeks stay tucked away under this collapsed flag. -->
+			{#if pastWeeks.length > 0}
+				<details class="past-weeks">
+					<summary>
+						<span class="past-chevron" aria-hidden="true"><IconChevronDown /></span>
+						<span>Past weeks</span>
+						<Badge variant="outline" class="{metaBadgeClass} ml-auto">{pastWeeks.length}</Badge>
+					</summary>
+					<ul class="m-0 flex list-none flex-col gap-3 p-0" role="list">
+						{#each pastWeeks as week (week.id)}
+							{@render weekCard(week)}
+						{/each}
+					</ul>
+				</details>
+			{/if}
 		{/if}
 	</section>
 </main>
+
+<style>
+	/* Collapsed-by-default "Past weeks" flag: a full-width summary row in a
+	 * surface card, chevron rotating when open. Native <details> keeps it
+	 * hidden without any JS. */
+	.past-weeks summary {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: 44px;
+		padding: 0.625rem 1rem;
+		border: 1px solid var(--color-border);
+		border-radius: 0.75rem;
+		background-color: var(--color-surface);
+		box-shadow: var(--shadow-card);
+		list-style: none;
+		cursor: pointer;
+		font-size: 0.875rem;
+		font-weight: 600;
+		color: var(--color-muted);
+	}
+
+	.past-weeks summary::-webkit-details-marker {
+		display: none;
+	}
+
+	.past-weeks summary:hover {
+		background-color: color-mix(in srgb, var(--color-brand) 6%, var(--color-surface));
+	}
+
+	.past-weeks summary:focus-visible {
+		outline: 2px solid var(--color-brand);
+		outline-offset: 2px;
+	}
+
+	.past-weeks .past-chevron {
+		display: flex;
+		flex-shrink: 0;
+		transition: transform 0.15s ease;
+	}
+
+	.past-weeks .past-chevron :global(svg) {
+		width: 1rem;
+		height: 1rem;
+	}
+
+	.past-weeks[open] .past-chevron {
+		transform: rotate(180deg);
+	}
+
+	.past-weeks ul {
+		margin-top: 0.75rem;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.past-weeks .past-chevron {
+			transition: none;
+		}
+	}
+</style>
