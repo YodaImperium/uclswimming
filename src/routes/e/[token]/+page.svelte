@@ -242,16 +242,10 @@
 		return () => window.removeEventListener('scroll', onScroll);
 	});
 
-	// --- Share the event: truncated link + copy button -----------------------
+	// --- Share the event: full link + copy button -----------------------------
 
 	/** The full sign-up link of this page (SSR-safe via $app/state). */
 	const shareUrl = $derived(page.url.href);
-
-	/** Shortened link shown in the share bar, e.g. "host/e/ab12cd34…". */
-	const shareUrlShort = $derived.by(() => {
-		const u = new URL(page.url.href);
-		return `${u.host}/e/${data.token.slice(0, 8)}…`;
-	});
 
 	/** Copy the full sign-up link to the clipboard (with a toast). */
 	async function copyShareLink() {
@@ -458,13 +452,15 @@
 					</Badge>
 				{/if}
 			</div>
-			<!-- Share the event: truncated link with a copy button on the right. -->
+			<!-- Share the event: full (non-truncated) link with a copy button on the
+			     right, same as the sign-up link pill on the admin week page. -->
 			<InputGroup
 				class="rounded-full h-10 border-border bg-surface mt-3 max-w-[22rem] md:max-w-[26rem]"
 			>
 				<InputGroupInput
 					readonly
-					value={shareUrlShort}
+					value={shareUrl}
+					title={shareUrl}
 					aria-label="Sign-up link"
 					class="text-muted"
 					onclick={(e) => e.currentTarget.select()}
@@ -698,7 +694,7 @@
 		margin-top: 0.625rem;
 	}
 
-	/* The share bar itself (truncated sign-up link + copy button) is a shadcn
+	/* The share bar itself (full sign-up link + copy button) is a shadcn
 	 * input-group, styled entirely via utility classes in the markup. */
 
 	/* Pending-reservation popup: native modal dialog — the backdrop dims and
