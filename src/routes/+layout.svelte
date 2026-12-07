@@ -3,6 +3,7 @@
 	import favicon from '#lib/assets/fblogo.png';
 	import logo from '#lib/assets/fblogo.png';
 	import { enhance } from '$app/forms';
+	import { page } from '$app/state';
 	import type { LayoutProps } from './$types';
 
 	// `data.session` is provided by +layout.server.ts (Task 22, Req 12.5). It is
@@ -27,6 +28,14 @@
 			hour12: false,
 			timeZone: 'GMT'
 		})
+	);
+
+	// Where the header "Sign in" should send the member after authentication:
+	// back to the page they are on (e.g. the event page /e/{token}), so signing
+	// in does not drop them on the home page. Never point returnTo back into
+	// the auth flow itself — that would loop the login redirect.
+	const signInReturnTo = $derived(
+		page.url.pathname.startsWith('/auth/') ? '/' : page.url.pathname + page.url.search
 	);
 
 </script>
@@ -66,7 +75,9 @@
 				</nav>
 			{:else}
 				<nav class="app-nav" aria-label="Account">
-					<a class="app-cta" href="/auth/login">Sign in</a>
+					<a class="app-cta" href="/auth/login?returnTo={encodeURIComponent(signInReturnTo)}"
+						>Sign in</a
+					>
 				</nav>
 			{/if}
 		</div>
