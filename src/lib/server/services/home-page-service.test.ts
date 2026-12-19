@@ -14,7 +14,15 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import type postgres from 'postgres';
-import { HomePageService, MAX_UPCOMING_WEEKS, NO_SWIMS_MESSAGE } from './home-page-service';
+import {
+	HomePageService,
+	homePageViewForSession,
+	MAX_UPCOMING_WEEKS,
+	NO_SWIMS_MESSAGE,
+	SIGNED_OUT_WEEK_LIMIT,
+	type HomePageView,
+	type UpcomingWeek
+} from './home-page-service';
 import { SocialEventService } from './social-event-service';
 import { combinedSwimDatetime, generateToken } from './event-service';
 import { db } from '../db';
@@ -270,5 +278,86 @@ describe.skipIf(hasRealDb)('HomePageService (no database configured)', () => {
 	it('skips DB-backed tests when no real database is configured', () => {
 		expect(hasRealDb).toBe(false);
 		console.info(skipReason);
+	});
+});
+
+// --- Signed-out privacy gate (pure, DB-free) ---------------------------------
+//
+// homePageViewForSession is a pure function, so these tests run WITH or
+// WITHOUT a database. They pin the home-page-list privacy policy: signed-in
+// members get the full view; signed-out visitors get a one-week teaser with
+// share tokens stripped. The /e/{token} week pages are NOT gated by this.
+
+describe('homePageViewForSession (pure privacy gate, no DB)', () => {
+	const makeWeek = (id: string, shareToken: string | null = `token-${id}`): UpcomingWeek => ({
+		weekId: id,
+		releaseTime: new Date('2025-06-01T00:00:00Z'),
+		signupStatus: 'open',
+		shareToken,
+		swims: [{ swimId: `swim-${id}`, swimDate: '2025-06-16', swimTime: '18:00:00' }],
+		firstSwimDate: '2025-06-16',
+		lastSwimDate: '2025-06-16'
+	});
+
+	const makeView = (weeks: UpcomingWeek[]): HomePageView => ({
+		upcomingWeeks: weeks,
+		socialEvents: [],
+		noUpcomingSwims: weeks.length === 0,
+		...(weeks.length === 0 ? { noUpcomingSwimsMessage: NO_SWIMS_MESSAGE } : {})
+	});
+
+	it('returns the full view unchanged when signed in', () => {
+		const view = makeView([makeWeek('a'), makeWeek('b'), makeWeek('c')]);
+
+		const result = homePageViewForSession(view, true);
+
+		expect(result).toBe(view);
+		expect(result.upcomingWeeks).toHaveLength(3);
+		expect(result.upcomingWeeks.map((w) => w.shareToken)).toEqual([
+			'token-a',
+			'token-b',
+			'token-c'
+		]);
+	});
+
+	it('limits signed-out visitors to one teaser week and strips share tokens', () => {
+		const view = makeView([makeWeek('a'), makeWeek('b'), makeWeek('c')]);
+
+		const result = homePageViewForSession(view, false);
+
+		expect(result.upcomingWeeks).toHaveLength(SIGNED_OUT_WEEK_LIMIT);
+		// The earliest week survives as the teaser...
+		expect(result.upcomingWeeks[0].weekId).toBe('a');
+		// ...with its share token stripped so the list leaks no links...
+		expect(result.upcomingWeeks[0].shareToken).toBeNull();
+		// ...but the rest of the teaser data is kept (it renders blurred).
+		expect(result.upcomingWeeks[0].swims).toEqual(view.upcomingWeeks[0].swims);
+		expect(result.upcomingWeeks[0].firstSwimDate).toBe('2025-06-16');
+		// The signed-in view passed in is not mutated.
+		expect(view.upcomingWeeks).toHaveLength(3);
+		expect(view.upcomingWeeks[0].shareToken).toBe('token-a');
+	});
+
+	it('keeps the no-swims state consistent when signed out', () => {
+		const result = homePageViewForSession(makeView([]), false);
+
+		expect(result.upcomingWeeks).toHaveLength(0);
+		expect(result.noUpcomingSwims).toBe(true);
+		expect(result.noUpcomingSwimsMessage).toBe(NO_SWIMS_MESSAGE);
+	});
+
+	it('keeps noUpcomingSwims false when a teaser week remains', () => {
+		const result = homePageViewForSession(makeView([makeWeek('a'), makeWeek('b')]), false);
+
+		expect(result.upcomingWeeks).toHaveLength(1);
+		expect(result.noUpcomingSwims).toBe(false);
+	});
+
+	it('leaves social events untouched for signed-out visitors', () => {
+		const view = makeView([makeWeek('a')]);
+
+		const result = homePageViewForSession(view, false);
+
+		expect(result.socialEvents).toBe(view.socialEvents);
 	});
 });

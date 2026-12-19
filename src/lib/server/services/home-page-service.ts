@@ -74,6 +74,41 @@ export interface HomePageView {
 	noUpcomingSwimsMessage?: string;
 }
 
+// --- Signed-out privacy gate (home-page LIST only) ---------------------------
+
+/**
+ * How many weeks the home-page list sends to a visitor WITHOUT a session.
+ * The page renders that single week blurred with a sign-in prompt over it.
+ */
+export const SIGNED_OUT_WEEK_LIMIT = 1;
+
+/**
+ * Privacy gate for the home-page LIST only. The week / sign-up pages
+ * themselves (/e/{token}) stay public for anyone holding the link — this
+ * function never blocks those routes; it only limits what the home page
+ * hands out in its payload:
+ *
+ *  - signed in:  the full view, returned unchanged;
+ *  - signed out: at most SIGNED_OUT_WEEK_LIMIT weeks (the blurred teaser)
+ *    with share tokens stripped, so the list neither shows nor links weeks.
+ *
+ * `noUpcomingSwims` and its message stay consistent without recomputation:
+ * truncating to >= 1 week never empties a non-empty list, and an already
+ * empty view keeps its flag and message. Social events are untouched.
+ *
+ * Pure and DB-free so the policy is unit-testable in isolation (the load in
+ * +page.server.ts applies it with `locals.session !== null`).
+ */
+export function homePageViewForSession(view: HomePageView, signedIn: boolean): HomePageView {
+	if (signedIn) return view;
+	return {
+		...view,
+		upcomingWeeks: view.upcomingWeeks
+			.slice(0, SIGNED_OUT_WEEK_LIMIT)
+			.map((week) => ({ ...week, shareToken: null }))
+	};
+}
+
 // --- Service ----------------------------------------------------------------
 
 export class HomePageService {
