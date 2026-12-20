@@ -11,10 +11,16 @@
 
 import {
 	HomePageService,
+	homePageViewForSession,
 	type HomePageView
 } from '../lib/server/services/home-page-service';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async (): Promise<HomePageView> => {
-	return new HomePageService().getHomePage();
+export const load: PageServerLoad = async ({ locals }): Promise<HomePageView> => {
+	const view = await new HomePageService().getHomePage();
+	// Privacy: the home-page LIST is a one-week blurred teaser for signed-out
+	// visitors (share tokens stripped); the full list requires a session.
+	// Direct week / sign-up links (/e/{token}) are NOT gated — anyone holding
+	// the link can still view them. See homePageViewForSession.
+	return homePageViewForSession(view, locals.session !== null);
 };
