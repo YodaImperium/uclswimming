@@ -36,6 +36,7 @@
 	import HalftoneReveal from '#lib/components/HalftoneReveal.svelte';
 	import PixelSnow from '#lib/components/svelte-bits/PixelSnow.svelte';
 	import coverSrc from '#lib/assets/uclchristmas.jpg?url';
+	import { SIGNUP_SHARE_TITLE, signupShareDescription } from '#lib/share-metadata.js';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -247,6 +248,14 @@
 	/** The full sign-up link of this page (SSR-safe via $app/state). */
 	const shareUrl = $derived(page.url.href);
 
+	// Crawlers see the SSR head, not client-side state. Use absolute URLs and a
+	// canonical event URL without query parameters so WhatsApp can fetch both the
+	// page and its preview image reliably.
+	const canonicalShareUrl = $derived(
+		new URL(`/e/${encodeURIComponent(data.token)}`, page.url.origin).href
+	);
+	const shareImageUrl = $derived(new URL(coverSrc, page.url.origin).href);
+
 	/** Copy the full sign-up link to the clipboard (with a toast). */
 	async function copyShareLink() {
 		try {
@@ -382,10 +391,32 @@
 			? `${formatWeekDay(monday)} – ${formatWeekDay(sunday)} ${sunday.getUTCFullYear()}`
 			: `${formatWeekDay(monday)} ${monday.getUTCFullYear()} – ${formatWeekDay(sunday)} ${sunday.getUTCFullYear()}`;
 	});
+
+	const shareDescription = $derived(
+		signupShareDescription({
+			weekRangeLabel,
+			swimCount: sortedSwims.length,
+			totalSpots,
+			signedUpSpots: totalSignedUp
+		})
+	);
 </script>
 
 <svelte:head>
 	<title>Sign up — UCL Swimming</title>
+	<meta name="description" content={shareDescription} />
+	<meta property="og:type" content="website" />
+	<meta property="og:locale" content="en_GB" />
+	<meta property="og:site_name" content="UCL Swimming" />
+	<meta property="og:title" content={SIGNUP_SHARE_TITLE} />
+	<meta property="og:description" content={shareDescription} />
+	<meta property="og:url" content={canonicalShareUrl} />
+	<meta property="og:image" content={shareImageUrl} />
+	<meta property="og:image:type" content="image/jpeg" />
+	<meta property="og:image:width" content="1024" />
+	<meta property="og:image:height" content="1024" />
+	<meta property="og:image:alt" content="UCL Swimming club crest" />
+	<meta name="twitter:card" content="summary_large_image" />
 </svelte:head>
 
 {#if snow}
